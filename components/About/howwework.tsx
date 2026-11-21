@@ -2,7 +2,6 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
-const searchRef = useRef<HTMLInputElement>(null);
 
 /**
  * ShivayTech – How We Work  (v6: "Mission Control", human edition)
@@ -1008,6 +1007,8 @@ setOpen((o) => (o.includes(id) ? o : [...o, id]));
 
 
   useEffect(() => {
+const searchRef = useRef<HTMLInputElement>(null);
+
   const h = (e: globalThis.KeyboardEvent) => {
     if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
     if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
