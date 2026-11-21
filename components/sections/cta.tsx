@@ -2753,7 +2753,7 @@ interface World {
 }
 
 // logo_src: your real logo (a PNG with a transparent background works best)
-export default function CTASection({ startHref = '/contact', logoSrc = '/images/nav.png' }: { startHref?: string; logoSrc?: string }) {
+export default function CTASection({ startHref = '/Contact', logoSrc = '/images/nav.png' }: { startHref?: string; logoSrc?: string }) {
 	const outer = useRef<HTMLElement>(null)
 	const mount = useRef<HTMLDivElement>(null)
 	const hint = useRef<HTMLDivElement>(null)

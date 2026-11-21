@@ -1540,10 +1540,13 @@ export default function Testimonials() {
 	useEffect(() => {
 		let raf = 0
 		const update = () => {
-			raf = 0
-			const rect = sectionRef.current!.getBoundingClientRect()
-			const total = rect.height - (sizeRef.current.h || innerHeight)
-			const v = total > 0 ? clamp(-rect.top / total) : 0
+  raf = 0;
+  const el = sectionRef.current;
+  if (!el) return;                       // <- the guard
+
+  const rect = el.getBoundingClientRect();
+  const total = rect.height - (sizeRef.current.h || innerHeight);
+  const v = total > 0 ? clamp(-rect.top / total) : 0;
 			const prev = progressRef.current
 			progressRef.current = v
 			if (Math.abs(v - prev) <= 0.0005 && v !== 0 && v !== 1) return

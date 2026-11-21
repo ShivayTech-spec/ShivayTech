@@ -760,6 +760,7 @@ export default function HowWeWork() {
   const storyRef = useRef<HTMLDivElement>(null);
   const tiltRef = useRef<HTMLDivElement>(null);
   const faqRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null); 
   const audioRef = useRef<AudioContext | null>(null);
   const tiltRaf = useRef(0);
   const toastT = useRef(0);
@@ -1007,8 +1008,6 @@ setOpen((o) => (o.includes(id) ? o : [...o, id]));
 
 
   useEffect(() => {
-const searchRef = useRef<HTMLInputElement>(null);
-
   const h = (e: globalThis.KeyboardEvent) => {
     if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
     if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
