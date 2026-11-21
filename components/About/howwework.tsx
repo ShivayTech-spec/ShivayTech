@@ -2,6 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
+const searchRef = useRef<HTMLInputElement>(null);
 
 /**
  * ShivayTech – How We Work  (v6: "Mission Control", human edition)
