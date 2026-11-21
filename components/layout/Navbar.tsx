@@ -8,10 +8,10 @@ const DEFAULT_LOGO = "/images/nav.png" // emblem + SHIVAYTECH wordmark + "Techno
 
 const LINKS = [
   { label: "Home", href: "/", icon: "home" },
-  { label: "About", href: "/about", icon: "user" },
-  { label: "Our Work", href: "/our-work", icon: "folder" },
+  { label: "About", href: "/About", icon: "user" },
+  { label: "Our Work", href: "/OurWork", icon: "folder" },
   { label: "Offers", href: "/offers", icon: "tag" },
-  { label: "Contact Us", href: "/contact", icon: "mail" },
+  { label: "Contact Us", href: "/Contact", icon: "mail" },
 ] as const
 
 const CTA = { label: "Get a Quote", href: "/contact" }

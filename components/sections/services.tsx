@@ -94,6 +94,15 @@ const TWINKLE_CSS = `
   @media (prefers-reduced-motion: reduce) {
     .sb-layer { animation: none; opacity: 0.8; will-change: auto; }
   }
+
+  @keyframes sb-bob {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(8px); }
+  }
+  .sb-bob { animation: sb-bob 1.8s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    .sb-bob { animation: none; }
+  }
 `
 
 const SpaceBackdrop = memo(function SpaceBackdrop({ lite }: { lite: boolean }) {
@@ -2038,7 +2047,10 @@ const SPOTS = [
 	{ x: 0.69, y: 0.43 }, // 6 Google Business Profile: right inner orbit
 ]
 
-const PHONE_HEADER = 220
+const PHONE_HEADER = 330
+const DESKTOP_HEADER = 380 // space reserved for the heading on tablet / desktop
+const DESKTOP_FOOTER = 320 // space reserved for the closing heading on tablet / desktop
+const PHONE_FOOTER = 280 // same, on phones
 const PHONE_ROWS = Math.ceil(SERVICES.length / 2)
 
 function computeLayout(W: number) {
@@ -2053,8 +2065,11 @@ function computeLayout(W: number) {
 	// phone: zig-zag grid below the heading, slight overlap so it still feels like a pile
 	const pitch = cardH * 0.82
 	const stagger = pitch * 0.2
-	const height = narrow ? Math.round(PHONE_HEADER + (PHONE_ROWS - 1) * pitch + cardH + 40) : Math.round(cardH * 3.28)
-	const freeY = Math.max(0, height - cardH)
+	const height = narrow
+	? Math.round(PHONE_HEADER + (PHONE_ROWS - 1) * pitch + cardH + 40 + PHONE_FOOTER)
+	: Math.round(DESKTOP_HEADER + cardH * 3.28 + DESKTOP_FOOTER)
+const freeY = Math.max(0, height - cardH)
+const rangeY = Math.max(0, height - DESKTOP_HEADER - DESKTOP_FOOTER - cardH)
 
 	const places = narrow
 		? SERVICES.map((_, i) => {
@@ -2065,7 +2080,7 @@ function computeLayout(W: number) {
 					top: PHONE_HEADER + Math.floor(i / 2) * pitch + (col && !alone ? stagger : 0),
 				}
 			})
-		: SPOTS.map((s) => ({ left: s.x * freeX, top: s.y * freeY }))
+			: SPOTS.map((s) => ({ left: s.x * freeX, top: DESKTOP_HEADER + s.y * rangeY }))
 
 	const spots = places.map(({ left, top }) => ({
 		left,
@@ -2279,30 +2294,90 @@ export default function DraggableCardDemo() {
 				<SeoContent />
 
 				{/* heading + how-to line (sits behind the books so they can be dragged over it) */}
-				<header className="pointer-events-none absolute inset-x-0 top-0 z-0 px-6 pt-10 text-center md:pt-14">
+				<header className="pointer-events-none absolute inset-x-0 top-0 z-0 flex flex-col items-center px-6 pt-10 text-center md:pt-14">
+					<svg
+						aria-hidden
+						viewBox="0 0 100 100"
+						className="mb-5 h-12 w-12 md:mb-7 md:h-16 md:w-16"
+						style={{ filter: "drop-shadow(0 0 16px rgba(80,160,255,0.9))" }}
+					>
+						<defs>
+							<linearGradient id="sb-head-g" x1="0" y1="0" x2="1" y2="1">
+								<stop offset="0" stopColor="#d6ecff" />
+								<stop offset="1" stopColor="#2b8cff" />
+							</linearGradient>
+						</defs>
+						<path
+							d="M50 4 C53 36 64 47 96 50 C64 53 53 64 50 96 C47 64 36 53 4 50 C36 47 47 36 50 4 Z"
+							fill="url(#sb-head-g)"
+						/>
+					</svg>
 					<h2
-						className="font-serif text-[32px] leading-tight font-semibold tracking-wide md:text-5xl"
+						className="max-w-4xl text-[40px] leading-[1.06] font-bold tracking-[-0.02em] text-balance md:text-7xl"
 						style={{
-							color: GOLD_TEXT,
-							textShadow: "0 2px 12px rgba(0,0,0,0.7), 0 0 28px rgba(232,196,118,0.25)",
+							background: "linear-gradient(180deg, #ffffff 20%, #8196b6 100%)",
+							WebkitBackgroundClip: "text",
+							backgroundClip: "text",
+							color: "transparent",
+							filter: "drop-shadow(0 0 28px rgba(43,140,255,0.25))",
 						}}
 					>
 						ShivayTech Services
 					</h2>
-					<div aria-hidden className="mx-auto mt-3 flex w-40 items-center gap-2 md:w-56">
-						<span className="h-px flex-1" style={{ background: `linear-gradient(90deg, transparent, rgba(${GOLD},0.85))` }} />
-						<span className="h-1.5 w-1.5 rotate-45" style={{ background: `rgb(${GOLD})` }} />
-						<span className="h-px flex-1" style={{ background: `linear-gradient(270deg, transparent, rgba(${GOLD},0.85))` }} />
-					</div>
-					<p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-white/70 md:text-base">
+					<p className="mt-5 max-w-[34em] text-base leading-relaxed md:mt-6 md:text-xl" style={{ color: "#8fa6c8" }}>
 						{touch
 							? "Swipe a book sideways to move it, then tap it to open and see what\u2019s included."
 							: "Drag the books around to explore, then click one to open it and see what\u2019s included."}
 					</p>
+					<svg
+						aria-hidden
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						strokeWidth="2"
+						strokeLinecap="round"
+						strokeLinejoin="round"
+						className="sb-bob mt-5 h-7 w-7 md:mt-7"
+						style={{ color: "#2b8cff" }}
+					>
+						<path d="M5 9 L12 16 L19 9" />
+					</svg>
 				</header>
 				<p className="pointer-events-none absolute top-1/2 mx-auto max-w-sm -translate-y-3/4 px-6 text-center text-2xl font-black text-neutral-400 md:text-4xl dark:text-neutral-800">
 					What we do best.
 				</p>
+
+{/* closing heading (sits behind the books, like the top one) */}
+<footer className="pointer-events-none absolute inset-x-0 bottom-0 z-0 flex flex-col items-center px-6 pb-12 text-center md:pb-20">
+	<svg
+		aria-hidden
+		viewBox="0 0 100 100"
+		className="mb-5 h-10 w-10 md:mb-6 md:h-12 md:w-12"
+		style={{ filter: "drop-shadow(0 0 16px rgba(80,160,255,0.9))" }}
+	>
+		<defs>
+			<linearGradient id="sb-foot-g" x1="0" y1="0" x2="1" y2="1">
+				<stop offset="0" stopColor="#d6ecff" />
+				<stop offset="1" stopColor="#2b8cff" />
+			</linearGradient>
+		</defs>
+		<path
+			d="M50 4 C53 36 64 47 96 50 C64 53 53 64 50 96 C47 64 36 53 4 50 C36 47 47 36 50 4 Z"
+			fill="url(#sb-foot-g)"
+		/>
+	</svg>
+	<h2 className="max-w-4xl text-[40px] leading-[1.06] font-bold tracking-[-0.02em] text-balance md:text-7xl">
+		<span style={{ color: "#f4f7ff" }}>Why work with</span>
+		<br />
+		<span style={{ color: "#a9b8d6" }}>ShivayTech</span>
+	</h2>
+	<p className="mt-5 max-w-[34em] text-base leading-relaxed md:mt-6 md:text-xl" style={{ color: "#6f93d9" }}>
+		Six reasons, one table. Keep scrolling.
+	</p>
+</footer>
+
+
+
 
 				{layout &&
 					SERVICES.map((item, i) => {

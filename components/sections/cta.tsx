@@ -7,13 +7,21 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { mergeVertices, mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import gsap from 'gsap'
 
 const CSS = `
-.st-cta{position:relative;background:#02040c}
+.st-cta{position:relative;background:#000}
 .st-cta__stick{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden;contain:layout paint;
-  background:radial-gradient(ellipse at 50% 125%,#0b2a66 0%,#050c24 45%,#02040c 75%)}
+   background:
+    radial-gradient(60% 40% at 15% 8%,rgba(43,140,255,.09),transparent 70%),
+    radial-gradient(50% 35% at 90% 38%,rgba(90,80,255,.06),transparent 70%),
+    radial-gradient(60% 40% at 30% 92%,rgba(43,140,255,.07),transparent 70%),
+    linear-gradient(180deg,#000,#050506 55%,#000)}
 .st-cta__canvas{position:absolute;inset:0;opacity:0;transition:opacity .9s ease}
 .st-cta__canvas.is-on{opacity:1}
 .st-cta__canvas canvas{display:block;width:100%;height:100%;touch-action:pan-y}
@@ -124,6 +132,17 @@ const CSS = `
 @media (prefers-reduced-motion:reduce){
   .st-cta__hint i::after,.st-cta__panel,.st-cta__panel::before,.st-cta__panel>*,.st-cta__start,.st-cta__start span,.st-cta__welcome,.st-cta__msg{animation:none}
 }
+.st-cta__shade{position:absolute;inset:0;pointer-events:none;
+  background:
+    radial-gradient(65% 60% at 0% 0%,rgba(0,0,0,.92),transparent 72%),
+    radial-gradient(65% 60% at 100% 100%,rgba(0,0,0,.92),transparent 72%)}
+
+.st-cta__tools{position:absolute;right:max(16px,env(safe-area-inset-right,0px));top:max(16px,env(safe-area-inset-top,0px));
+  display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:60vw}
+.st-cta__tools button,.st-cta__tools a{min-height:36px;padding:8px 14px;font:inherit;font-size:13px;color:#e8f1ff;text-decoration:none;cursor:pointer;
+  background:rgba(6,14,34,.65);border:1px solid rgba(58,160,255,.45);border-radius:999px;-webkit-tap-highlight-color:transparent}
+.st-cta__tools button:hover,.st-cta__tools a:hover{background:rgba(58,160,255,.25)}
+.st-cta__tools button:focus-visible,.st-cta__tools a:focus-visible{outline:3px solid #fff;outline-offset:2px}
 `
 
 /* tweakables */
@@ -278,9 +297,9 @@ void main(){
   float cl = 0.0;
   if (fd > 25.0) {
     float c1 = fbm(vP*0.05 + vec3(uTime*.003, 0.0, 0.0) + warp*.5, O6);
-    cl = smoothstep(.55, .75, c1) * smoothstep(25.0, 110.0, fd);
+    cl = smoothstep(.65, .85, c1) * smoothstep(25.0, 110.0, fd);
   }
-  col = mix(col, vec3(.97,.98,1.0)*(d0*1.2 + .03), cl*.9);
+  col = mix(col, vec3(.97,.98,1.0)*(d0*1.2 + .03), cl*.35);
 
   float rim = pow(1.0 - max(dot(N0, V), 0.0), 3.0) * 0.35 * (0.3 + d0);
   col += rim*vec3(.3,.6,1.0);
@@ -310,59 +329,182 @@ void main(){
   gl_FragColor = vec4(mix(vec3(.78,.9,1.0), vec3(.3,.6,1.0), t), a * uA);
 }`
 
+/* realistic Earth: surface, clouds (with shadows), atmosphere, moon */
+const CLOUD = `
+vec3 rotY(vec3 v, float a){ float c = cos(a), s = sin(a); return vec3(c*v.x + s*v.z, v.y, -s*v.x + c*v.z); }
+// one cloud function shared by the cloud shell and the cloud shadows on the ground,
+// so shadows always sit exactly under the clouds that cast them
+float cloud_d(vec3 p, float t){
+  p = rotY(p, t*0.004);
+  float lat = abs(p.y);
+  vec3 q = p*2.6;
+  float w = fbm(q*1.3 + 3.0, 3);
+  float d = fbm(q + w*1.1 + vec3(0.0, 0.0, t*0.003), O4);
+  float band = 0.62 + 0.38*sin(lat*9.0 + w*3.2);
+  d = d*band + fbm(p*9.0, 3)*0.16;
+  return smoothstep(0.48, 0.72, d);
+}
+`
+
 const EARTH_FS = `
-uniform vec3 uSun; uniform float uTime, uFade;
+uniform vec3 uSun, uSunL; uniform float uTime, uFade, uBump;
 varying vec3 vP, vWN, vW;
 ${GLSL_NOISE}
+${CLOUD}
 void main(){
-  vec3 N = normalize(vWN), V = normalize(cameraPosition - vW);
-  vec3 q = normalize(vP) * 2.2;
-  float lat = abs(normalize(vP).y);
-  float warp = fbm(q*2.0 + 4.0, 3);
-  float cont = fbm(q + warp*0.7 + 1.0, O6);
-  float land = smoothstep(.48, .52, cont);
-  float cap = smoothstep(.86, .93, lat + (cont-.5)*.1);
+  vec3 N0 = normalize(vWN), V = normalize(cameraPosition - vW);
+  vec3 p = normalize(vP);
+  float lat = abs(p.y);
 
-  vec3 ocean = mix(vec3(.005,.03,.12), vec3(.02,.14,.34), smoothstep(.35,.5,cont));
-  vec3 rock = vec3(0.0);
-  if (land > 0.001) {
-    float dry = smoothstep(.4, .7, fbm(q*1.5 + 7.0, O4) + (1.0 - smoothstep(.0,.5,lat))*.25);
-    rock = mix(vec3(.05,.13,.05), vec3(.45,.36,.22), dry);
-    rock = mix(rock, vec3(.7,.75,.8), smoothstep(.62,.8,cont)*.7);
-  }
-  vec3 alb = mix(mix(ocean, rock, land), vec3(.85,.9,.96), cap);
+  // continents
+  vec3 q = p*2.0;
+  float warp = fbm(q*1.6 + 4.0, 3);
+  float cont = fbm(q + warp*0.9 + 1.0, O6);
+  const float SEA = 0.5;
+  float land = smoothstep(SEA - 0.004, SEA + 0.012, cont);
+  float depth = clamp((SEA - cont)/0.2, 0.0, 1.0);
+  float hgt = clamp((cont - SEA)/0.25, 0.0, 1.5);
+  float fine = fbm(p*14.0 + 3.0, 3);
 
+  // climate: deserts in the subtropical belt, forests where it is wet, tundra and ice near the poles
+  float belt = exp(-pow((lat - 0.30)*4.2, 2.0));
+  float moist = fbm(p*3.4 + 9.0, 4);
+  float dry = clamp(belt*1.25 + (0.5 - moist)*1.3, 0.0, 1.0);
+  float cold = smoothstep(0.62, 0.86, lat + (cont - 0.5)*0.35);
+  float rain = 1.0 - dry;
+
+  vec3 forest = mix(vec3(.018,.065,.02), vec3(.045,.11,.03), fbm(p*20.0, 2));
+  vec3 grass = mix(vec3(.10,.17,.05), vec3(.17,.20,.07), fine);
+  vec3 desert = mix(vec3(.36,.26,.14), vec3(.52,.38,.20), fine);
+  vec3 terr = mix(grass, forest, smoothstep(.35,.75, rain*(1.0 - belt*0.5))*(1.0 - cold));
+  terr = mix(terr, desert, smoothstep(.40,.75, dry));
+  terr = mix(terr, vec3(.21,.20,.17), cold*0.8);
+  terr = mix(terr, vec3(.28,.25,.23), smoothstep(.35,.70, hgt)*0.8);
+  terr = mix(terr, vec3(.90,.93,.97), smoothstep(.55,.95, hgt + (lat - 0.5)*0.5));
+  terr *= 0.8 + 0.4*fine;
+  float ice = smoothstep(.84, .92, lat + (cont - 0.5)*0.08 + (fine - 0.5)*0.06);
+
+  // ocean: turquoise shelves fading to deep blue
+  vec3 sea_c = mix(vec3(.03,.28,.38), vec3(.01,.09,.26), smoothstep(0.0, .35, depth));
+  sea_c = mix(sea_c, vec3(.003,.02,.085), smoothstep(.3, 1.0, depth));
+
+  vec3 alb = mix(sea_c, terr, land);
+  alb = mix(alb, vec3(.86,.90,.96), ice);
+
+  // relief: derivative bump (skipped on the low tier)
+  #ifndef LOW
+  float hb = (hgt*0.9 + fine*0.25)*land;
+  vec3 dpx = dFdx(vW), dpy = dFdy(vW); float dhx = dFdx(hb), dhy = dFdy(hb);
+  vec3 r1 = cross(dpy, N0), r2 = cross(N0, dpx); float det = dot(dpx, r1);
+  vec3 grad = sign(det)*(dhx*r1 + dhy*r2);
+  vec3 N = normalize(abs(det)*N0 - uBump*grad);
+  #else
+  vec3 N = N0;
+  #endif
+
+  float d0 = dot(N0, uSun);
   float d = max(dot(N, uSun), 0.0);
+  float wet = (1.0 - land)*(1.0 - ice);
   vec3 H = normalize(uSun + V);
-  float spec = pow(max(dot(N,H),0.0), 120.0) * (1.0-land) * (1.0-cap);
-  vec3 col = alb*(vec3(1.0,.96,.9)*d*1.25 + vec3(.012,.02,.045)) + spec*vec3(1.0,.95,.85)*.6;
+  float nh = max(dot(N0, H), 0.0);
+  float fres = pow(1.0 - max(dot(N0, V), 0.0), 5.0);
 
-  float c1 = fbm(q*3.5 + vec3(uTime*.01, 0., 0.) + warp, O5);
-  float cl = smoothstep(.52, .72, c1);
+  // clouds shade the ground
+  vec3 cp = normalize(p - uSunL*0.018);
+  float cs = cloud_d(cp, uTime);
+  float shadow = 1.0 - cs*0.55;
 
-  float night = smoothstep(.12, -.15, dot(N, uSun));
+  float spec = (pow(nh, 260.0)*1.4 + pow(nh, 36.0)*0.12)*wet;
+  vec3 sunc = vec3(1.0, .96, .90);
+  vec3 col = alb*(sunc*d*1.35*shadow + vec3(.010,.018,.040));
+  col += spec*sunc*(1.0 - cs*0.9)*shadow;
+  col += vec3(.05,.12,.25)*fres*wet*0.4*(0.25 + max(d0, 0.0));
+
+  // warm light along the terminator
+  float tw = exp(-pow(d0*6.0, 2.0));
+  col += vec3(.30,.10,.03)*tw*0.10*(0.3 + land);
+
+  // city lights on the dark side, hidden under cloud
+  float night = smoothstep(.10, -.12, d0);
   if (night > 0.001 && land > 0.001) {
-    float lights = land * (1.0-cap) * night * smoothstep(.6, .88, fbm(q*9.0 + 2.0, O4)) * (.4 + fbm(q*3.0, 3)) * (1.0 - cl*.8);
-    col += vec3(1.0,.72,.38) * lights * 1.6;
+    float pop = smoothstep(.50, .70, fbm(p*7.0 + 2.0, O4))*smoothstep(.38, .55, fbm(p*4.0 + 8.0, 3));
+    float dots = smoothstep(.68, .90, noise(p*90.0));
+    float lights = land*(1.0 - ice)*night*pop*(0.35 + dots*1.8)*(1.0 - smoothstep(.55, .9, dry)*0.8)*(1.0 - cs*0.85);
+    col += vec3(1.0, .70, .35)*lights*1.2;
   }
 
-  col = mix(col, vec3(.95,.97,1.0)*(d*1.15 + .04), cl*.85);
+  // aerial haze toward the limb
+  float haze = pow(1.0 - max(dot(N0, V), 0.0), 2.2);
+  col = mix(col, vec3(.35,.55,.95)*(max(d0, 0.0)*0.9 + 0.15), haze*0.35*clamp(d0*3.0 + 0.5, 0.0, 1.0));
 
-  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * (.3 + .9*d);
-  col += vec3(.3,.55,1.0) * rim * .8;
   gl_FragColor = vec4(col, uFade);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`
 
+const CLOUD_FS = `
+uniform vec3 uSun, uSunL; uniform float uTime, uFade;
+varying vec3 vP, vWN, vW;
+${GLSL_NOISE}
+${CLOUD}
+void main(){
+  vec3 N = normalize(vWN), V = normalize(cameraPosition - vW);
+  vec3 p = normalize(vP);
+  float c = cloud_d(p, uTime);
+  if (c < 0.01) discard;
+  float cs = cloud_d(normalize(p + uSunL*0.025), uTime);
+  float self = 1.0 - clamp(cs - c*0.5, 0.0, 1.0)*0.5;
+  float d0 = dot(N, uSun);
+  float d = smoothstep(-.12, .55, d0);
+  vec3 col = vec3(.96,.97,1.0)*(d*1.25*self + 0.02);
+  float tw = exp(-pow(d0*5.0, 2.0));
+  col += vec3(.50,.18,.06)*tw*0.35*c;
+  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+  col += vec3(.30,.50,.90)*rim*0.25*d;
+  gl_FragColor = vec4(col, c*0.95*uFade);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`
+
+// thin limb glow from outside (back faces) + a haze skin over the disc (front faces)
 const EARTH_ATMO_FS = `
 uniform vec3 uSun; uniform float uFade;
 varying vec3 vP, vWN, vW;
 void main(){
   vec3 N = normalize(vWN), V = normalize(cameraPosition - vW);
   float f = pow(clamp(-dot(N, V)*2.8, 0.0, 1.0), 2.5);
-  float lit = 0.35 + 0.65*smoothstep(-.3, .6, dot(N, uSun));
-  gl_FragColor = vec4(vec3(.28,.58,1.0)*f*lit*uFade*1.5, 1.0);
+  float d0 = dot(N, uSun);
+  float lit = 0.15 + 0.85*smoothstep(-.35, .5, d0);
+  float sunset = exp(-pow((d0 - 0.05)*4.5, 2.0));
+  vec3 c = mix(vec3(.25,.55,1.0), vec3(1.0,.45,.15), sunset*0.75);
+  gl_FragColor = vec4(c*f*lit*uFade*1.6, 1.0);
+}`
+const EARTH_HAZE_FS = `
+uniform vec3 uSun; uniform float uFade;
+varying vec3 vP, vWN, vW;
+void main(){
+  vec3 N = normalize(vWN), V = normalize(cameraPosition - vW);
+  float f = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+  float lit = smoothstep(-.2, .6, dot(N, uSun));
+  gl_FragColor = vec4(vec3(.30,.58,1.0)*f*lit*uFade*0.9, 1.0);
+}`
+
+const MOON_VS = `
+varying vec2 vUv; varying vec3 vN;
+void main(){
+  vUv = uv*vec2(3.0, 2.0);
+  vN = normalize(mat3(modelMatrix)*normal);
+  gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.0);
+}`
+const MOON_FS = `
+uniform sampler2D uMap; uniform vec3 uSun; uniform float uFade;
+varying vec2 vUv; varying vec3 vN;
+void main(){
+  vec3 t = texture2D(uMap, vUv).rgb;
+  float d = max(dot(normalize(vN), uSun), 0.0);
+  gl_FragColor = vec4(t*vec3(1.0,.97,.93)*(d*1.5 + 0.015), uFade);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`
 
 const NEBULA_VS = `varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`
@@ -377,8 +519,9 @@ void main(){
   float dust = smoothstep(.45, .75, fbm(d*6.0 + 20.0, 4));
   vec3 col = vec3(.01,.04,.16)*band*(.5 + n*1.6) + vec3(.03,.12,.34)*band*pow(n,3.0)*1.8 + vec3(.0,.08,.2)*band*m*n*.5;
   col *= (1.0 - dust*.55*band);
-  col += vec3(.004,.008,.02);
-  gl_FragColor = vec4(col, 1.0);
+  float ends = smoothstep(.25, .65, abs(dot(d, vec3(.759,-.651,0.0))));
+  col *= 1.0 - ends*.95;
+  gl_FragColor = vec4(col * 0.45, 1.0);
 }`
 const SKY_FS = `uniform samplerCube tCube; varying vec3 vD; void main(){ gl_FragColor = vec4(textureCube(tCube, normalize(vD)).rgb, 1.0); }`
 
@@ -1506,6 +1649,360 @@ function build_smoke(N: number) {
 	return { points, emit, update, uniforms, dispose: () => { geo.dispose(); mat.dispose() } }
 }
 
+/* realistic Earth: surface, clouds with shadows, atmosphere, moon, satellites */
+function glow_texture() {
+	const c = document.createElement('canvas')
+	c.width = c.height = 32
+	const x = c.getContext('2d')!
+	const g = x.createRadialGradient(16, 16, 0, 16, 16, 16)
+	g.addColorStop(0, 'rgba(255,255,255,1)')
+	g.addColorStop(0.3, 'rgba(255,255,255,.5)')
+	g.addColorStop(1, 'rgba(255,255,255,0)')
+	x.fillStyle = g
+	x.fillRect(0, 0, 32, 32)
+	const t = new THREE.CanvasTexture(c)
+	t.colorSpace = THREE.SRGBColorSpace
+	return t
+}
+
+function build_sat(scale: number, glow: THREE.Texture, light: string) {
+	const g = new THREE.Group()
+	const body = new THREE.MeshStandardMaterial({ color: '#c9ced6', metalness: 0.9, roughness: 0.3 })
+	const panel = new THREE.MeshStandardMaterial({ color: '#12306a', emissive: '#0a2a66', emissiveIntensity: 0.4, metalness: 0.6, roughness: 0.3 })
+	g.add(new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.9, 0.9), body))
+	for (const s of [-1, 1]) {
+		const p = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.05, 0.9), panel)
+		p.position.x = s * 1.9
+		g.add(p)
+	}
+	const dish = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 8), body)
+	dish.position.set(0, 0.6, 0)
+	g.add(dish)
+	const lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: light, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }))
+	lamp.scale.setScalar(3.2)
+	lamp.position.set(0, 0.7, 0)
+	g.add(lamp)
+	g.scale.setScalar(scale)
+	return { g, lamp }
+}
+
+function build_earth(o: { radius: number; sun: THREE.Vector3; low: boolean; segs: number[]; moon_map?: THREE.Texture }) {
+	const { radius: RE, sun, low, segs } = o
+	const defines = low ? { LOW: '' } : {}
+	const root = new THREE.Group()
+	const tilt = new THREE.Group()
+	tilt.rotation.z = 0.41 // 23.4 degree axial tilt
+	const spin = new THREE.Group()
+	tilt.add(spin)
+
+	const sun_l = sun.clone() // sun direction in the Earth's own frame (for cloud shadows)
+	const U = {
+		uSun: { value: sun },
+		uSunL: { value: sun_l },
+		uTime: { value: 0 },
+		uFade: { value: 0 },
+		uBump: { value: 14 },
+	}
+
+	const earth_mat = new THREE.ShaderMaterial({
+		uniforms: { uSun: U.uSun, uSunL: U.uSunL, uTime: U.uTime, uFade: U.uFade, uBump: U.uBump },
+		vertexShader: BODY_VS, fragmentShader: EARTH_FS, transparent: true, defines,
+	})
+	const earth = new THREE.Mesh(new THREE.SphereGeometry(RE, segs[0], segs[1]), earth_mat)
+
+	const cloud_mat = new THREE.ShaderMaterial({
+		uniforms: { uSun: U.uSun, uSunL: U.uSunL, uTime: U.uTime, uFade: U.uFade },
+		vertexShader: BODY_VS, fragmentShader: CLOUD_FS, transparent: true, depthWrite: false, defines,
+	})
+	const clouds = new THREE.Mesh(new THREE.SphereGeometry(RE * 1.011, segs[0], segs[1]), cloud_mat)
+	spin.add(earth, clouds)
+
+	const haze_mat = new THREE.ShaderMaterial({
+		uniforms: { uSun: U.uSun, uFade: U.uFade }, vertexShader: BODY_VS, fragmentShader: EARTH_HAZE_FS,
+		transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+	})
+	const haze = new THREE.Mesh(new THREE.SphereGeometry(RE * 1.03, low ? 32 : 64, low ? 24 : 48), haze_mat)
+	const atmo_mat = new THREE.ShaderMaterial({
+		uniforms: { uSun: U.uSun, uFade: U.uFade }, vertexShader: BODY_VS, fragmentShader: EARTH_ATMO_FS,
+		side: THREE.BackSide, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+	})
+	const atmo = new THREE.Mesh(new THREE.SphereGeometry(RE * 1.07, low ? 32 : 64, low ? 24 : 48), atmo_mat)
+
+	/* moon, tidally locked, slowly orbiting */
+	let fallback: THREE.DataTexture | null = null
+	if (!o.moon_map) {
+		fallback = new THREE.DataTexture(new Uint8Array([140, 140, 140, 255]), 1, 1)
+		fallback.colorSpace = THREE.SRGBColorSpace
+		fallback.needsUpdate = true
+	}
+	const moon_mat = new THREE.ShaderMaterial({
+		uniforms: { uMap: { value: o.moon_map ?? fallback }, uSun: U.uSun, uFade: U.uFade },
+		vertexShader: MOON_VS, fragmentShader: MOON_FS, transparent: true,
+	})
+	const moon = new THREE.Mesh(new THREE.SphereGeometry(RE * 0.27, low ? 32 : 64, low ? 24 : 48), moon_mat)
+	const MOON_D = RE * 2.7
+	let moon_a = 3.6 // starts left of Earth, inside the final camera view
+
+	/* satellites on two inclined orbits */
+	const glow = glow_texture()
+	const sats: { g: THREE.Group; lamp: THREE.Sprite; a: number; sp: number; r: number }[] = []
+	const mk_orbit = (rx: number, rz: number, items: [number, number, number, number, string][]) => {
+		const orbit = new THREE.Group()
+		orbit.rotation.set(rx, 0, rz)
+		items.forEach(([scale, a, sp, r, light]) => {
+			const s = build_sat(scale, glow, light)
+			orbit.add(s.g)
+			sats.push({ g: s.g, lamp: s.lamp, a, sp, r })
+		})
+		return orbit
+	}
+	const orbit_a = mk_orbit(0.5, 0.9, [[1, 0, 0.05, RE * 1.22, '#ff4a4a'], [1, 1.6, 0.05, RE * 1.22, '#4aff7a'], [1, 3.2, 0.05, RE * 1.22, '#ffffff'], [1, 4.7, 0.05, RE * 1.22, '#ff4a4a']])
+	const orbit_b = mk_orbit(-0.6, -0.3, [[2.2, 0.5, 0.032, RE * 1.38, '#7ad0ff'], [1.2, 3.4, 0.032, RE * 1.38, '#ffffff']])
+
+	root.add(tilt, haze, atmo, moon, orbit_a, orbit_b)
+
+	const q = new THREE.Quaternion()
+	const update = (t: number, dt: number, fade: number) => {
+		U.uTime.value = t
+		U.uFade.value = fade
+		spin.rotation.y += dt * 0.012
+		earth.getWorldQuaternion(q).invert()
+		sun_l.copy(sun).applyQuaternion(q)
+
+		moon_a += dt * 0.006
+		moon.position.set(Math.cos(moon_a) * MOON_D, 25 + 30 * Math.sin(moon_a - 0.4), Math.sin(moon_a) * MOON_D)
+		moon.rotation.y = -moon_a
+
+		sats.forEach((s, i) => {
+			s.a += dt * s.sp
+			s.g.position.set(Math.cos(s.a) * s.r, 0, Math.sin(s.a) * s.r)
+			s.g.rotation.y = -s.a
+			const mat = s.lamp.material as THREE.SpriteMaterial
+			mat.opacity = (Math.sin(t * 3 + i * 1.7) > 0.7 ? 1 : 0.12) * fade
+		})
+	}
+
+	const dispose = () => {
+		root.traverse((n) => {
+			const m = n as THREE.Mesh
+			if (m.isMesh) {
+				m.geometry.dispose()
+				;(Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose())
+			} else if ((n as THREE.Sprite).isSprite) (n as THREE.Sprite).material.dispose()
+		})
+		glow.dispose()
+		fallback?.dispose()
+	}
+
+	return { group: root, update, dispose }
+}
+
+/* comet: icy head + dust tail that sweeps the sky every minute or so */
+function build_comet(sky: THREE.Group, pr: number) {
+	const N = 110
+	const TAIL = 260
+	const pos = new Float32Array(N * 3)
+	const tt = new Float32Array(N)
+	const jit = new Float32Array(N * 3)
+	for (let i = 0; i < N; i++) {
+		tt[i] = i / (N - 1)
+		for (let k = 0; k < 3; k++) jit[i * 3 + k] = rnd(-1, 1) * tt[i] * 7
+	}
+	const geo = new THREE.BufferGeometry()
+	const a_p = new THREE.BufferAttribute(pos, 3)
+	a_p.setUsage(THREE.DynamicDrawUsage)
+	geo.setAttribute('position', a_p)
+	geo.setAttribute('aT', new THREE.BufferAttribute(tt, 1))
+	const uniforms = { uPR: { value: pr }, uOn: { value: 0 } }
+	const mat = new THREE.ShaderMaterial({
+		uniforms,
+		vertexShader: `
+      attribute float aT; uniform float uPR; varying float vT;
+      void main(){
+        vT = aT;
+        gl_PointSize = mix(18.0, 2.0, pow(aT, 0.5)) * uPR;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+		fragmentShader: `
+      uniform float uOn; varying float vT;
+      void main(){
+        vec2 p = gl_PointCoord - 0.5;
+        float d = length(p)*2.0;
+        if (d > 1.0) discard;
+        float a = pow(1.0 - d, 2.0) * pow(1.0 - vT, 1.5) * uOn;
+        vec3 c = mix(vec3(1.0,.97,.90), vec3(.35,.70,1.0), smoothstep(0.0, 0.5, vT));
+        gl_FragColor = vec4(c*a*1.4, 1.0);
+      }`,
+		transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+	})
+	const pts = new THREE.Points(geo, mat)
+	pts.frustumCulled = false
+	pts.visible = false
+	sky.add(pts)
+
+	const s = { life: -1, next: rnd(6, 14), dur: 11, head: new THREE.Vector3(), vel: new THREE.Vector3(), back: new THREE.Vector3() }
+	const update = (dt: number) => {
+		s.next -= dt
+		if (s.life < 0 && s.next < 0) {
+			s.head.set(rnd(-1, 1), rnd(0.1, 0.8), -rnd(0.4, 1)).normalize().multiplyScalar(950)
+			s.vel.set(rnd(-1, 1), rnd(-0.5, 0.5), rnd(-0.3, 0.3)).cross(s.head).normalize().multiplyScalar(70)
+			s.back.copy(s.vel).normalize().multiplyScalar(-1)
+			s.life = 0
+			s.next = rnd(35, 70)
+			pts.visible = true
+		}
+		if (s.life < 0) return
+		s.life += dt
+		s.head.addScaledVector(s.vel, dt)
+		for (let i = 0; i < N; i++) {
+			const k = tt[i] * TAIL
+			pos[i * 3] = s.head.x + s.back.x * k + jit[i * 3]
+			pos[i * 3 + 1] = s.head.y + s.back.y * k + jit[i * 3 + 1]
+			pos[i * 3 + 2] = s.head.z + s.back.z * k + jit[i * 3 + 2]
+		}
+		a_p.needsUpdate = true
+		uniforms.uOn.value = Math.pow(Math.sin(clamp(s.life / s.dur, 0, 1) * Math.PI), 0.8)
+		if (s.life > s.dur) {
+			s.life = -1
+			pts.visible = false
+			uniforms.uOn.value = 0
+		}
+	}
+
+	return {
+		update,
+		set_pr: (v: number) => { uniforms.uPR.value = v },
+		dispose: () => { geo.dispose(); mat.dispose(); pts.removeFromParent() },
+	}
+}
+
+/* footprints: boot prints for the astronaut, small ones for Billu, laid on the curved ground */
+function print_texture() {
+	const c = document.createElement('canvas')
+	c.width = 64
+	c.height = 128
+	const x = c.getContext('2d')!
+	x.fillStyle = '#fff'
+	x.beginPath()
+	x.ellipse(32, 44, 20, 38, 0, 0, 7)
+	x.fill()
+	x.beginPath()
+	x.ellipse(32, 100, 14, 22, 0, 0, 7)
+	x.fill()
+	x.globalCompositeOperation = 'destination-out'
+	x.fillStyle = '#000'
+	for (let y = 16; y < 120; y += 10) x.fillRect(10, y, 44, 3)
+	return new THREE.CanvasTexture(c)
+}
+
+function build_footprints(site: THREE.Group, ground: (x: number, z: number) => number, max = 140) {
+	const tex = print_texture()
+	const geo = new THREE.PlaneGeometry(0.17, 0.34)
+	geo.rotateX(-Math.PI / 2)
+	const mat = new THREE.MeshBasicMaterial({
+		map: tex, color: '#1b1b1e', transparent: true, opacity: 0.55, depthWrite: false,
+		polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+	})
+	const inst = new THREE.InstancedMesh(geo, mat, max)
+	inst.count = 0
+	inst.frustumCulled = false
+	site.add(inst)
+
+	const dummy = new THREE.Object3D()
+	const n = new THREE.Vector3()
+	const up = new THREE.Vector3(0, 1, 0)
+	let head = 0
+	let count = 0
+	const last = new Map<string, number>()
+
+	const step = (x: number, z: number, rot: number, side: number, scale: number) => {
+		const px = x + Math.cos(rot) * side * 0.13 * scale
+		const pz = z - Math.sin(rot) * side * 0.13 * scale
+		const py = ground(px, pz) + 0.035
+		n.set(px, py + R, pz).normalize()
+		dummy.position.set(px, py, pz)
+		dummy.quaternion.setFromUnitVectors(up, n)
+		dummy.rotateY(rot)
+		dummy.scale.set(side * scale, 1, scale)
+		dummy.updateMatrix()
+		inst.setMatrixAt(head, dummy.matrix)
+		head = (head + 1) % max
+		count = Math.min(count + 1, max)
+		inst.count = count
+		inst.instanceMatrix.needsUpdate = true
+	}
+
+	// call every frame while something walks: a print lands each time the stride swings to the other side
+	const track = (id: string, stride_sin: number, x: number, z: number, rot: number, scale: number) => {
+		const side = stride_sin > 0 ? 1 : -1
+		if (last.get(id) === side) return
+		last.set(id, side)
+		step(x, z, rot, side, scale)
+	}
+
+	return { track, dispose: () => { inst.dispose(); geo.dispose(); mat.dispose(); tex.dispose(); inst.removeFromParent() } }
+}
+
+/* bloom (high tier only): glowing flame, flares, crystals, lights */
+type Bloom = { render: (dt: number) => void; resize: (w: number, h: number, pr: number) => void; dispose: () => void }
+
+function create_bloom(renderer: THREE.WebGLRenderer, scene: THREE.Scene, cam: THREE.Camera, w: number, h: number, pr: number): Bloom {
+	// multisampled half-float target keeps edges smooth and lets values above 1 reach the bloom pass
+	const rt = new THREE.WebGLRenderTarget(Math.max(1, w * pr), Math.max(1, h * pr), { type: THREE.HalfFloatType, samples: 4 })
+	const composer = new EffectComposer(renderer, rt)
+	composer.addPass(new RenderPass(scene, cam))
+	const pass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.45, 0.6, 0.78) // strength, radius, threshold
+	composer.addPass(pass)
+	composer.addPass(new OutputPass()) // tone mapping + colour space happen here
+	composer.setPixelRatio(pr)
+	composer.setSize(w, h)
+	return {
+		render: (dt) => composer.render(dt),
+		resize: (nw, nh, npr) => {
+			composer.setPixelRatio(npr)
+			composer.setSize(nw, nh)
+		},
+		dispose: () => {
+			pass.dispose()
+			composer.dispose()
+			rt.dispose()
+		},
+	}
+}
+
+/* photo mode: call right after a render, in the same task */
+function take_photo(src: HTMLCanvasElement, caption: string) {
+	const c = document.createElement('canvas')
+	c.width = src.width
+	c.height = src.height
+	const x = c.getContext('2d')
+	if (!x) return
+	x.drawImage(src, 0, 0)
+	const s = c.width / 1200
+	const bar = 70 * s
+	const g = x.createLinearGradient(0, c.height - bar * 1.6, 0, c.height)
+	g.addColorStop(0, 'rgba(0,0,0,0)')
+	g.addColorStop(1, 'rgba(0,0,0,.7)')
+	x.fillStyle = g
+	x.fillRect(0, c.height - bar * 1.6, c.width, bar * 1.6)
+	x.fillStyle = '#fff'
+	x.textBaseline = 'middle'
+	x.font = `bold ${26 * s}px Arial, sans-serif`
+	x.textAlign = 'left'
+	x.fillText(caption, 28 * s, c.height - bar * 0.5)
+	x.fillStyle = '#6cc6ff'
+	x.textAlign = 'right'
+	x.fillText('ShivayTech · ST planet', c.width - 28 * s, c.height - bar * 0.5)
+	c.toBlob((b) => {
+		if (!b) return
+		const a = document.createElement('a')
+		a.href = URL.createObjectURL(b)
+		a.download = 'st-planet.png'
+		a.click()
+		setTimeout(() => URL.revokeObjectURL(a.href), 4000)
+	}, 'image/png')
+}
+
 /* lunar environment: moon terrain, meteoroid rocks, crystals, Earth, asteroids */
 const fract = (x: number) => x - Math.floor(x)
 const hash3 = (x: number, y: number, z: number) => fract(Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453)
@@ -1679,34 +2176,137 @@ function bake_nebula(renderer: THREE.WebGLRenderer, size: number) {
 	return { mesh: m, dispose: () => { rt.dispose(); sky_geo.dispose(); sky_mat.dispose() } }
 }
 
-// natural rock: welded + smooth-shaded, lumpy, ridged cracks, meteoroid mottling
-function rock_geometry(detail: number, sq: [number, number, number], seed: number) {
+// tileable-looking grey rock surface: mottling, grain, pits with lit rims, hairline cracks.
+// used as both colour and bump map, so rocks read as rough stone instead of smooth plastic
+function rock_texture(S = 256) {
+	const f = S / 256
+	const r = rng(31)
+	const [c, x] = canvas(S)
+	x.fillStyle = '#cfcdc8'
+	x.fillRect(0, 0, S, S)
+
+	for (let i = 0; i < 90; i++) {
+		const rad = (10 + r() * 50) * f
+		const v = r() < 0.5 ? 60 : 245
+		const a = 0.06 + r() * 0.08
+		const px = r() * S
+		const py = r() * S
+		const g = x.createRadialGradient(px, py, 0, px, py, rad)
+		g.addColorStop(0, `rgba(${v},${v},${v},${a})`)
+		g.addColorStop(1, `rgba(${v},${v},${v},0)`)
+		x.fillStyle = g
+		x.fillRect(px - rad, py - rad, rad * 2, rad * 2)
+	}
+	for (let i = 0; i < (S * S) / 5; i++) {
+		const v = (110 + r() * 140) | 0
+		x.fillStyle = `rgba(${v},${v},${v},.28)`
+		x.fillRect(r() * S, r() * S, (0.6 + r() * 1.4) * f, (0.6 + r() * 1.4) * f)
+	}
+	for (let i = 0; i < 130; i++) {
+		const rad = (1.5 + Math.pow(r(), 2.4) * 11) * f
+		const px = r() * S
+		const py = r() * S
+		const bowl = x.createRadialGradient(px - rad * 0.2, py - rad * 0.2, rad * 0.1, px, py, rad)
+		bowl.addColorStop(0, 'rgba(30,30,30,.55)')
+		bowl.addColorStop(1, 'rgba(60,60,60,0)')
+		x.fillStyle = bowl
+		x.beginPath()
+		x.arc(px, py, rad, 0, 7)
+		x.fill()
+		x.strokeStyle = 'rgba(245,245,245,.28)'
+		x.lineWidth = Math.max(0.6, rad * 0.18)
+		x.beginPath()
+		x.arc(px, py, rad * 1.05, Math.PI * 0.15, Math.PI * 0.85)
+		x.stroke()
+	}
+	x.strokeStyle = 'rgba(15,15,15,.6)'
+	x.lineWidth = 0.9 * f
+	x.lineCap = 'round'
+	for (let i = 0; i < 28; i++) {
+		let px = r() * S
+		let py = r() * S
+		let a = r() * 6.283
+		x.beginPath()
+		x.moveTo(px, py)
+		const n = 5 + ((r() * 6) | 0)
+		for (let k = 0; k < n; k++) {
+			a += (r() - 0.5) * 1.1
+			px += Math.cos(a) * (6 + r() * 14) * f
+			py += Math.sin(a) * (6 + r() * 14) * f
+			x.lineTo(px, py)
+		}
+		x.stroke()
+	}
+
+	const t = srgb(c)
+	t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping
+	return t
+}
+
+// natural boulder: lumpy outline, flat cleavage facets with rounded edges, ridged chips, dark crevices,
+// darker underside (contact shadow). uv = planar projection along the dominant axis, for the rock texture
+function rock_geometry(detail: number, sq: [number, number, number], seed: number, facets = 5) {
 	const g0 = new THREE.IcosahedronGeometry(1, detail)
 	g0.deleteAttribute('normal')
 	g0.deleteAttribute('uv')
 	const g = mergeVertices(g0, 1e-4)
 	g0.dispose()
 
+	const r = rng(seed * 977 + 13)
+	const planes: { n: THREE.Vector3; d: number }[] = []
+	for (let i = 0; i < facets; i++) {
+		planes.push({ n: new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize(), d: 0.58 + r() * 0.3 })
+	}
+
 	const p = g.attributes.position
 	const col = new Float32Array(p.count * 3)
+	const uv = new Float32Array(p.count * 2)
+	const v = new THREE.Vector3()
 	for (let i = 0; i < p.count; i++) {
-		const x = p.getX(i)
-		const y = p.getY(i)
-		const z = p.getZ(i)
-		const big = fbm(x * 1.2 + seed, y * 1.2, z * 1.2, 3)
-		const ridge = 1 - Math.abs(fbm(x * 2.4 + seed * 2, y * 2.4, z * 2.4, 3) * 2 - 1)
-		const fine = fbm(x * 7 + seed, y * 7, z * 7, 3)
-		const k = 0.6 + 0.7 * big + 0.18 * ridge * ridge + 0.07 * fine
-		p.setXYZ(i, x * k * sq[0], y * k * sq[1], z * k * sq[2])
+		v.set(p.getX(i), p.getY(i), p.getZ(i))
+		const big = fbm(v.x * 1.1 + seed, v.y * 1.1, v.z * 1.1, 3)
+		v.multiplyScalar(0.7 + 0.55 * big)
 
-		// charcoal crust with rusty patches, lighter on the ridges
-		const m = 0.7 + 0.6 * fbm(x * 5 + seed * 3, y * 5, z * 5, 3) - 0.15 * ridge + 0.12 * ridge * ridge
-		const rust = fbm(x * 3.2 + seed * 5, y * 3.2, z * 3.2, 2)
-		col[i * 3] = m * (1 + 0.35 * rust)
-		col[i * 3 + 1] = m * (0.84 + 0.1 * rust)
-		col[i * 3 + 2] = m * (0.7 - 0.05 * rust)
+		// cleavage planes shave flat faces
+		let cut = 0
+		for (const pl of planes) {
+			const dist = v.dot(pl.n) - pl.d
+			if (dist > 0) {
+				v.addScaledVector(pl.n, -dist * 0.92)
+				cut += dist
+			}
+		}
+
+		const ridge = 1 - Math.abs(fbm(v.x * 3 + seed * 2, v.y * 3, v.z * 3, 3) * 2 - 1)
+		const grain = fbm(v.x * 11 + seed, v.y * 11, v.z * 11, 3)
+		const k = 1 + 0.07 * ridge * ridge + 0.03 * (grain - 0.5) + 0.05 * Math.min(cut * 4, 1) * (ridge - 0.5)
+		v.multiplyScalar(k)
+		const x = v.x * sq[0]
+		const y = v.y * sq[1]
+		const z = v.z * sq[2]
+		p.setXYZ(i, x, y, z)
+
+		// grey stone, slightly warm; crevices darker, edges lighter, underside in contact shadow
+		const dust = fbm(x * 4 + seed * 3, y * 4, z * 4, 3)
+		const m = 0.78 + 0.35 * dust + 0.18 * ridge * ridge - 0.12 * (1 - ridge)
+		const s = m * (1 - 0.38 * clamp(-y * 1.2 + 0.1, 0, 1))
+		col[i * 3] = s
+		col[i * 3 + 1] = s * 0.96
+		col[i * 3 + 2] = s * 0.9
+
+		const ax = Math.abs(x)
+		const ay = Math.abs(y)
+		const az = Math.abs(z)
+		let u: number
+		let w: number
+		if (ax > ay && ax > az) { u = z; w = y }
+		else if (ay > az) { u = x; w = z }
+		else { u = x; w = y }
+		uv[i * 2] = u * 0.5 + 0.5
+		uv[i * 2 + 1] = w * 0.5 + 0.5
 	}
 	g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+	g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
 	g.computeVertexNormals()
 	return g
 }
@@ -1826,15 +2426,27 @@ function create_lunar_environment(
 			objs.push(moon)
 
 			defer(() => {
-				// instanced meteoroid rocks, one draw call
-				const rock_geo = own(rock_geometry(Q.low ? 2 : 4, [1, 1, 1], 9))
-				const rock_mat = own(new THREE.MeshStandardMaterial({ color: '#fff', vertexColors: true, roughness: 0.78, metalness: 0.28 }))
+				// real-looking stone: three fractured boulder shapes + loose pebbles, textured, matte, no plastic sheen
+				const rock_tex = own(rock_texture(Q.low ? 192 : 384))
+				const rock_mat = own(new THREE.MeshStandardMaterial({
+					color: '#fff', vertexColors: true, map: rock_tex, bumpMap: rock_tex, bumpScale: 2.4,
+					roughness: 1, metalness: 0, envMapIntensity: 0.25,
+				}))
+				const shapes: [number, [number, number, number], number, number][] = [
+					[Q.low ? 2 : 4, [1, 0.8, 1], 9, 6],
+					[Q.low ? 2 : 4, [1.3, 0.55, 1], 21, 5],
+					[Q.low ? 2 : 4, [0.95, 0.9, 0.95], 37, 8],
+				]
+				const rock_geos = shapes.map(([d, sq, seed, f]) => own(rock_geometry(d, sq, seed, f)))
 				const ROCKS = Q.rocks
-				const rocks = new THREE.InstancedMesh(rock_geo, rock_mat, ROCKS)
+				const per = Math.ceil(ROCKS / 3)
+				const rocks = rock_geos.map((g) => new THREE.InstancedMesh(g, rock_mat, per))
+				const placed: [number, number, number][] = []
 				{
 					const rr = rng(23)
 					const dummy = new THREE.Object3D()
 					const tint = new THREE.Color()
+					const cnt = [0, 0, 0]
 					let n = 0
 					let guard = 0
 					while (n < ROCKS && guard++ < ROCKS * 40) {
@@ -1842,81 +2454,190 @@ function create_lunar_environment(
 						const x = fg ? (rr() - 0.5) * 34 : (rr() - 0.5) * 76
 						const z = fg ? 6.6 + rr() * 3.6 : -34 + rr() * 40
 						if (Math.hypot(x / 15, (z - 1) / 5.5) < 1.02 || Math.hypot(x, z) > cap_r * 0.86) continue
-						let s = 0.06 + Math.pow(rr(), 3.2) * 0.85
+						let s = 0.05 + Math.pow(rr(), 3.6) * 0.9
 						if (fg) s *= 1.15
-						dummy.position.set(x, gyl(x, z) + height_at(x, z) - s * 0.3, z)
-						dummy.rotation.set((rr() - 0.5) * 0.5, rr() * 6.283, (rr() - 0.5) * 0.5)
-						dummy.scale.set(s * (0.8 + rr() * 0.5), s * (0.55 + rr() * 0.35), s * (0.8 + rr() * 0.5))
+						const k = n % 3
+						const y = gyl(x, z) + height_at(x, z) - s * 0.28
+						dummy.position.set(x, y, z)
+						dummy.rotation.set((rr() - 0.5) * 0.45, rr() * 6.283, (rr() - 0.5) * 0.45)
+						dummy.scale.set(s * (0.85 + rr() * 0.3), s * (0.8 + rr() * 0.3), s * (0.85 + rr() * 0.3))
 						dummy.updateMatrix()
-						rocks.setMatrixAt(n, dummy.matrix)
-						rocks.setColorAt(n, tint.setHSL(0.055 + rr() * 0.03, 0.28, 0.16 + rr() * 0.12))
+						rocks[k].setMatrixAt(cnt[k], dummy.matrix)
+						rocks[k].setColorAt(cnt[k], tint.setHSL(0.07 + rr() * 0.03, 0.05 + rr() * 0.07, 0.38 + rr() * 0.22))
+						cnt[k]++
+						if (s > 0.25) placed.push([x, z, s])
 						n++
 					}
-					rocks.count = n
-					rocks.instanceMatrix.needsUpdate = true
-					if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true
+					rocks.forEach((m, k) => {
+						m.count = cnt[k]
+						m.instanceMatrix.needsUpdate = true
+						if (m.instanceColor) m.instanceColor.needsUpdate = true
+					})
 				}
-				rocks.castShadow = rocks.receiveShadow = Q.shadows
-				rocks.frustumCulled = false
-				rocks.visible = false
-				site.add(rocks)
-				objs.push(rocks)
-				disposables.push({ dispose: () => rocks.dispose() })
 
-				// glowing crystal clusters, instanced
-				const crys_geo = own(new THREE.ConeGeometry(0.12, 1, 5).translate(0, 0.5, 0))
-				const crys_mat = own(new THREE.MeshStandardMaterial({ color: '#fff', emissive: '#2a8cff', emissiveIntensity: 1.6, roughness: 0.15, metalness: 0.3, flatShading: true }))
-				const CN = Q.crystals
-				const crystals = new THREE.InstancedMesh(crys_geo, crys_mat, CN)
+				// loose pebbles and gravel, gathered around the big rocks and scattered over the field
+				const peb_geo = own(rock_geometry(1, [1, 0.7, 1], 5, 4))
+				const PEB = Q.low ? 260 : 900
+				const pebbles = new THREE.InstancedMesh(peb_geo, rock_mat, PEB)
 				{
+					const rr = rng(57)
+					const dummy = new THREE.Object3D()
+					const tint = new THREE.Color()
+					let n = 0
+					let guard = 0
+					while (n < PEB && guard++ < PEB * 30) {
+						let x: number
+						let z: number
+						if (placed.length && rr() < 0.6) {
+							const [bx, bz, bs] = placed[(rr() * placed.length) | 0]
+							const a = rr() * 6.283
+							const d = bs * (1.1 + rr() * 2.4)
+							x = bx + Math.cos(a) * d
+							z = bz + Math.sin(a) * d
+						} else {
+							x = (rr() - 0.5) * 60
+							z = -30 + rr() * 42
+						}
+						if (Math.hypot(x / 15, (z - 1) / 5.5) < 1.02 || Math.hypot(x, z) > cap_r * 0.86) continue
+						const s = 0.012 + Math.pow(rr(), 2.2) * 0.07
+						dummy.position.set(x, gyl(x, z) + height_at(x, z) - s * 0.25, z)
+						dummy.rotation.set(rr() * 6.283, rr() * 6.283, rr() * 6.283)
+						dummy.scale.set(s * (0.8 + rr() * 0.6), s * (0.6 + rr() * 0.5), s * (0.8 + rr() * 0.6))
+						dummy.updateMatrix()
+						pebbles.setMatrixAt(n, dummy.matrix)
+						pebbles.setColorAt(n, tint.setHSL(0.07 + rr() * 0.03, 0.04 + rr() * 0.06, 0.34 + rr() * 0.26))
+						n++
+					}
+					pebbles.count = n
+					pebbles.instanceMatrix.needsUpdate = true
+					if (pebbles.instanceColor) pebbles.instanceColor.needsUpdate = true
+				}
+
+				const rock_group = new THREE.Group()
+				;[...rocks, pebbles].forEach((m) => {
+					m.castShadow = m !== pebbles && Q.shadows
+					m.receiveShadow = Q.shadows
+					m.frustumCulled = false
+					rock_group.add(m)
+				})
+				rock_group.visible = false
+				site.add(rock_group)
+				objs.push(rock_group)
+				disposables.push({ dispose: () => { rocks.forEach((m) => m.dispose()); pebbles.dispose() } })
+
+				// crystal geodes: chunky hexagonal gems with pyramid tips growing out of a rock mound,
+				// glassy and glowing from within, each with a soft halo (replaces the thin spikes)
+				const mk_cluster = () => {
+					const rr = rng(77)
+					const parts: THREE.BufferGeometry[] = []
+					const part = (geo: THREE.BufferGeometry, m: THREE.Matrix4, c0: string, c1: string) => {
+						const g = geo.index ? geo.toNonIndexed() : geo
+						g.applyMatrix4(m)
+						g.computeBoundingBox()
+						const y0 = g.boundingBox!.min.y
+						const y1 = g.boundingBox!.max.y
+						const p = g.attributes.position
+						const col = new Float32Array(p.count * 3)
+						const a = new THREE.Color(c0)
+						const b = new THREE.Color(c1)
+						const t = new THREE.Color()
+						for (let i = 0; i < p.count; i++) {
+							t.copy(a).lerp(b, clamp((p.getY(i) - y0) / Math.max(y1 - y0, 1e-3), 0, 1))
+							col[i * 3] = t.r
+							col[i * 3 + 1] = t.g
+							col[i * 3 + 2] = t.b
+						}
+						g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+						g.deleteAttribute('uv')
+						parts.push(g)
+					}
+					const q = new THREE.Quaternion()
+					const e = new THREE.Euler()
+					const mat4 = new THREE.Matrix4()
+					const one = new THREE.Vector3(1, 1, 1)
+					const gem = (r: number, h: number, ox: number, oz: number, tilt: number, ang: number) => {
+						const body = new THREE.CylinderGeometry(r, r * 1.08, h, 6, 1).translate(0, h / 2, 0)
+						const tip = new THREE.ConeGeometry(r, h * 0.38, 6, 1).translate(0, h + h * 0.19, 0)
+						e.set(Math.sin(ang) * tilt, rr() * 6.283, -Math.cos(ang) * tilt)
+						q.setFromEuler(e)
+						mat4.compose(new THREE.Vector3(ox, 0.04, oz), q, one)
+						part(body, mat4, '#173a78', '#6fc0ff')
+						part(tip, mat4, '#6fc0ff', '#d8f4ff')
+					}
+					gem(0.17, 0.85, 0, 0, 0.08, 0)
+					for (let i = 0; i < 3; i++) {
+						const a = (i / 3) * 6.283 + rr() * 0.6
+						gem(0.11 + rr() * 0.03, 0.5 + rr() * 0.2, Math.cos(a) * 0.17, Math.sin(a) * 0.17, 0.32 + rr() * 0.2, a)
+					}
+					for (let i = 0; i < 4; i++) {
+						const a = (i / 4) * 6.283 + rr()
+						gem(0.065 + rr() * 0.02, 0.22 + rr() * 0.14, Math.cos(a) * 0.3, Math.sin(a) * 0.3, 0.55 + rr() * 0.2, a)
+					}
+					const mound = new THREE.IcosahedronGeometry(1, 1).scale(0.5, 0.17, 0.5)
+					mat4.compose(new THREE.Vector3(0, 0, 0), q.identity(), one)
+					part(mound, mat4, '#2b2a28', '#4d4a46')
+					const merged = mergeGeometries(parts)
+					parts.forEach((g) => g.dispose())
+					return merged
+				}
+				const crys_geo = own(mk_cluster())
+				const crys_mat = own(new THREE.MeshStandardMaterial({
+					color: '#fff', vertexColors: true, emissive: '#2a6cff', emissiveIntensity: 0.55,
+					roughness: 0.08, metalness: 0.15, flatShading: true, envMapIntensity: 1.6,
+				}))
+				const CN = Math.max(6, Math.round(Q.crystals / 4))
+				const crys_im = new THREE.InstancedMesh(crys_geo, crys_mat, CN)
+				const crys_glow_tex = own(glow_texture())
+				const crys_glow_mat = own(new THREE.SpriteMaterial({
+					map: crys_glow_tex, color: '#4aa8ff', transparent: true, opacity: 0.5,
+					blending: THREE.AdditiveBlending, depthWrite: false,
+				}))
+				const crystals = new THREE.Group()
+				{
+					const cr = rng(41)
 					const d = new THREE.Object3D()
 					const c = new THREE.Color()
+					const tints = ['#ffffff', '#bfe6ff', '#d7c8ff']
 					let n = 0
-					while (n < CN) {
-						const cx = rnd(-18, 18)
-						const cz = rnd(-16, -8)
-						if (Math.hypot(cx / 15, (cz - 1) / 5.5) < 1.1) continue
-						const tint = Math.random() < 0.7 ? '#6cc6ff' : '#b8e4ff'
-						for (let k = 0; k < 4 && n < CN; k++, n++) {
-							const x = cx + rnd(-0.5, 0.5)
-							const z = cz + rnd(-0.5, 0.5)
-							d.position.set(x, gyl(x, z) + height_at(x, z) - 0.05, z)
-							d.rotation.set(rnd(-0.4, 0.4), rnd(0, 6.28), rnd(-0.4, 0.4))
-							d.scale.set(rnd(0.7, 1.3), rnd(0.4, 1.8), rnd(0.7, 1.3))
-							d.updateMatrix()
-							crystals.setMatrixAt(n, d.matrix)
-							crystals.setColorAt(n, c.set(tint))
-						}
+					let guard = 0
+					while (n < CN && guard++ < CN * 60) {
+						const x = -16 + cr() * 32
+						const z = -18 + cr() * 12
+						if (Math.hypot(x / 15, (z - 1) / 5.5) < 1.1) continue
+						const sc = 0.7 + cr() * 0.8
+						const y = gyl(x, z) + height_at(x, z) - 0.03
+						d.position.set(x, y, z)
+						d.rotation.set(0, cr() * 6.283, 0)
+						d.scale.setScalar(sc)
+						d.updateMatrix()
+						crys_im.setMatrixAt(n, d.matrix)
+						crys_im.setColorAt(n, c.set(tints[(cr() * tints.length) | 0]))
+						const halo = new THREE.Sprite(crys_glow_mat)
+						halo.position.set(x, y + 0.45 * sc, z)
+						halo.scale.setScalar(2.6 * sc)
+						crystals.add(halo)
+						n++
 					}
-					crystals.instanceMatrix.needsUpdate = true
-					if (crystals.instanceColor) crystals.instanceColor.needsUpdate = true
+					crys_im.count = n
+					crys_im.instanceMatrix.needsUpdate = true
+					if (crys_im.instanceColor) crys_im.instanceColor.needsUpdate = true
 				}
-				crystals.frustumCulled = false
+				crys_im.frustumCulled = false
+				crystals.add(crys_im)
 				crystals.visible = false
 				site.add(crystals)
 				objs.push(crystals)
-				disposables.push({ dispose: () => crystals.dispose() })
+				disposables.push({ dispose: () => crys_im.dispose() })
 
 				defer(() => {
-					// Earth (shader), atmosphere, sun flare
+					// realistic Earth (surface, clouds, atmosphere, moon, satellites) + sun flare
 					const EARTH_RAD = 75
 					const EARTH_POS = new THREE.Vector3(85, R + 40, -170)
 					const EARTH_SUN = new THREE.Vector3(0.9, 0.45, -0.35).normalize()
-					const earth_group = at(new THREE.Group(), EARTH_POS.x, EARTH_POS.y, EARTH_POS.z)
+					const ea = own(build_earth({ radius: EARTH_RAD, sun: EARTH_SUN, low: Q.low, segs: Q.earthSeg, moon_map: regolith }))
+					const earth_group = ea.group
+					earth_group.position.copy(EARTH_POS)
 					earth_group.visible = false
-
-					const earth_mat = own(new THREE.ShaderMaterial({
-						uniforms: { uSun: { value: EARTH_SUN }, uTime: { value: 0 }, uFade: { value: 0 } },
-						vertexShader: BODY_VS, fragmentShader: EARTH_FS, transparent: true, defines: Q.low ? { LOW: '' } : {},
-					}))
-					const earth = new THREE.Mesh(own(new THREE.SphereGeometry(EARTH_RAD, Q.earthSeg[0], Q.earthSeg[1])), earth_mat)
-					const atmo_mat = own(new THREE.ShaderMaterial({
-						uniforms: { uSun: { value: EARTH_SUN }, uFade: { value: 0 } },
-						vertexShader: BODY_VS, fragmentShader: EARTH_ATMO_FS,
-						side: THREE.BackSide, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
-					}))
-					const atmo = new THREE.Mesh(own(new THREE.SphereGeometry(EARTH_RAD * 1.06, Q.low ? 32 : 64, Q.low ? 24 : 48)), atmo_mat)
-					earth_group.add(earth, atmo)
 					scene.add(earth_group)
 					objs.push(earth_group)
 
@@ -1944,14 +2665,14 @@ function create_lunar_environment(
 							[3, 2.4, -34, 0.35], [16, 6.5, -14, 0.7], [-12, 1.2, -16, 0.5],
 						]
 						const ast_geo = own(rock_geometry(Q.low ? 3 : 5, [1.1, 0.82, 1], 4))
-						const ast_mat = own(new THREE.MeshStandardMaterial({ color: '#fff', roughness: 0.8, metalness: 0.25, vertexColors: true, emissive: '#1a0e08', emissiveIntensity: 0.4 }))
+						const ast_mat = own(new THREE.MeshStandardMaterial({ color: '#fff', roughness: 1, metalness: 0, vertexColors: true, map: rock_tex, bumpMap: rock_tex, bumpScale: 2, emissive: '#1a0e08', emissiveIntensity: 0.15 }))
 						const asts = new THREE.InstancedMesh(ast_geo, ast_mat, AST.length)
 						asts.frustumCulled = false
 						asts.visible = false
 						{
 							const rr = rng(5)
 							const tint = new THREE.Color()
-							AST.forEach((_, i) => asts.setColorAt(i, tint.setHSL(0.06 + rr() * 0.03, 0.26, 0.2 + rr() * 0.12)))
+							AST.forEach((_, i) => asts.setColorAt(i, tint.setHSL(0.07 + rr() * 0.03, 0.07, 0.42 + rr() * 0.16)))
 						}
 						const spin = AST.map((_, i) => {
 							const rr = rng(100 + i)
@@ -1974,20 +2695,22 @@ function create_lunar_environment(
 								last_moon = f_moon
 								moon_mat.opacity = f_moon
 								moon.visible = f_moon > 0.005
-								rocks.visible = crystals.visible = f_moon > 0.5
+								rock_group.visible = crystals.visible = f_moon > 0.5
 							}
-							if (crystals.visible) crys_mat.emissiveIntensity = 1.3 + 0.5 * Math.sin(t * 1.5)
+							if (crystals.visible) {
+								const pulse = Math.sin(t * 1.5)
+								crys_mat.emissiveIntensity = 0.55 + 0.2 * pulse
+								crys_glow_mat.opacity = 0.42 + 0.1 * pulse
+							}
 
 							const sky_on = f_sky > 0.005
 							earth_group.visible = flare.visible = sky_on
 							if (sky_on) {
 								if (f_sky !== last_sky) {
 									last_sky = f_sky
-									earth_mat.uniforms.uFade.value = atmo_mat.uniforms.uFade.value = f_sky
 									flare_mat.opacity = f_sky * 0.9
 								}
-								earth_mat.uniforms.uTime.value = t
-								earth.rotation.y += dt * 0.004
+								ea.update(t, dt, f_sky)
 							}
 
 							asts.visible = f_ast > 0.005
@@ -2012,7 +2735,12 @@ function create_lunar_environment(
 }
 
 /* component */
-type Api = { plant: (name: string, code: string) => void; launch: (href: string) => void }
+type Api = {
+	plant: (name: string, code: string) => void
+	launch: (href: string) => void
+	mute: (v: boolean) => void
+	snap: (caption: string) => void
+}
 
 interface World {
 	astro: ReturnType<typeof build_astronaut>
@@ -2041,6 +2769,7 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 	const [no_gl, set_no_gl] = useState(false)
 	const [name, set_name] = useState('')
 	const [code, set_code] = useState('')
+	const [muted_ui, set_muted_ui] = useState(false)
 
 	const countries = useMemo(() => {
 		const dn = new Intl.DisplayNames(['en'], { type: 'region' })
@@ -2084,7 +2813,7 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 			const disposers: (() => void)[] = []
 
 			const scene = new THREE.Scene()
-			scene.background = new THREE.Color('#02040c')
+			scene.background = new THREE.Color('#000000')
 			scene.environmentIntensity = 0.35
 			const cam = new THREE.PerspectiveCamera(50, 1, 0.1, 4000)
 
@@ -2111,11 +2840,11 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 			const s_col = new Float32Array(SN * 3)
 			const s_ph = new Float32Array(SN)
 			const s_sz = new Float32Array(SN)
-			const tints = ['#ffffff', '#ffe6c8', '#bcd6ff'].map((c) => new THREE.Color(c))
+			const tints = ['#ffffff', '#dce8ff', '#5aafff'].map((c) => new THREE.Color(c))
 			const sv = new THREE.Vector3()
 			for (let i = 0; i < SN; i++) {
 				sv.randomDirection().multiplyScalar(1000 + Math.random() * 400).toArray(s_pos, i * 3)
-				tints[Math.floor(Math.random() * 3)].toArray(s_col, i * 3)
+				tints[Math.random() < 0.22 ? 2 : Math.random() < 0.5 ? 0 : 1].toArray(s_col, i * 3)
 				s_ph[i] = Math.random() * 6.283
 				s_sz[i] = Math.random() < 0.1 ? 5 + Math.random() * 3 : 1.4 + Math.random() * 1.4
 			}
@@ -2195,6 +2924,14 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 				smoke.uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2))
 			}
 
+			/* extras: comet, footprints, bloom, mute */
+			const comet = build_comet(sky, pr)
+			disposers.push(comet.dispose)
+			const fp = build_footprints(site, gy)
+			disposers.push(fp.dispose)
+			let muted = false
+			let bloom: Bloom | null = null
+
 			/* audio: one shared noise buffer, resumed on the click, driven by the same state as the visuals */
 			let ac: AudioContext | null = null
 			let white_buf: AudioBuffer | null = null
@@ -2222,7 +2959,7 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 						b[i] = last * 5
 					}
 				}
-				if (ac.state === 'suspended') ac.resume().catch(() => {})
+				if (ac.state === 'suspended' && !muted) ac.resume().catch(() => {})
 				return ac
 			}
 
@@ -2911,6 +3648,21 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 						}), '+=0.75')
 					})
 				},
+
+				// sound on / off from the UI button
+				mute(v) {
+					muted = v
+					if (!ac) return
+					;(v ? ac.suspend() : ac.resume()).catch(() => {})
+				},
+
+				// photo mode: render, then read the canvas in the same task
+				snap(caption) {
+					if (!W) return
+					if (bloom) bloom.render(0)
+					else renderer.render(scene, cam)
+					take_photo(renderer.domElement, caption)
+				},
 			}
 
 			/* renderer loop */
@@ -2923,11 +3675,17 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 				renderer.setPixelRatio(r)
 				star_mat.uniforms.uPR.value = r
 				renderer.setSize(wd, h)
+				bloom?.resize(wd, h, r)
+				comet.set_pr(r)
 				cam.aspect = wd / h
 				cam.updateProjectionMatrix()
 				smoke_scale()
 			}
 			size_it()
+			if (!Q.low) {
+				bloom = create_bloom(renderer, scene, cam, host.clientWidth, host.clientHeight, pr)
+				size_it()
+			}
 
 			const P0 = new THREE.Vector3(0, 35, 430)
 			const P1 = new THREE.Vector3(0, R * 3, 170)
@@ -3078,6 +3836,8 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 				}
 				sky.position.copy(cam.position)
 
+				comet.update(dt)
+
 				planet.rotation.y += dt * 0.06 * (1 - sstep(prox, 0.35, 0.8))
 				planet_mat.uniforms.uTime.value = star_mat.uniforms.uTime.value = time
 				const atmo_fade = 1 - sstep(prox, 0.55, 0.85)
@@ -3149,6 +3909,15 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 						cat.update(time, dt)
 						cat.g.position.y = gy(cat.g.position.x, cat.g.position.z) - 0.02 + ramp_lift(cat.g.position.x, cat.g.position.z)
 					}
+
+					// footprints in the regolith (not on the ramp)
+					if (astro.g.visible && st.walk && ramp_lift(astro.g.position.x, astro.g.position.z) === 0) {
+						fp.track('a', Math.sin(st.ph), astro.g.position.x, astro.g.position.z, astro.g.rotation.y, 1)
+					}
+					if (cat.g.visible && cat.state.walking && ramp_lift(cat.g.position.x, cat.g.position.z) === 0) {
+						fp.track('c', Math.sin(cat.state.ph), cat.g.position.x, cat.g.position.z, cat.g.rotation.y, 0.45)
+					}
+
 					if (st.boarding) {
 						squeeze(astro.g, 1)
 						squeeze(cat.g, 0.95)
@@ -3250,7 +4019,8 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 					}
 				}
 
-				renderer.render(scene, cam)
+				if (bloom) bloom.render(dt)
+				else renderer.render(scene, cam)
 				if (!shown) {
 					shown = true
 					host.classList.add('is-on')
@@ -3418,6 +4188,7 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 				ring.geometry.dispose()
 				env?.dispose()
 				disposers.forEach((d) => d())
+				bloom?.dispose()
 				renderer.dispose()
 				renderer.forceContextLoss()
 				if (cv.parentNode === host) host.removeChild(cv)
@@ -3453,6 +4224,28 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 			<style>{CSS}</style>
 			<div className="st-cta__stick">
 				<div ref={mount} className="st-cta__canvas" />
+				<div className="st-cta__shade" aria-hidden="true" />
+
+				{!no_gl && (
+					<>
+						<div className="st-cta__tools">
+							<button
+								type="button"
+								aria-pressed={muted_ui}
+								aria-label={muted_ui ? 'Unmute sound' : 'Mute sound'}
+								onClick={() => { const v = !muted_ui; set_muted_ui(v); api.current?.mute(v) }}
+							>
+								{muted_ui ? 'Sound off' : 'Sound on'}
+							</button>
+							{phase === 'done' && (
+								<button type="button" onClick={() => api.current?.snap(name.trim() ? `${name.trim()} on ST planet` : 'ST planet')}>
+									Take a photo
+								</button>
+							)}
+							<a href={startHref}>Skip the trip</a>
+						</div>
+					</>
+				)}
 
 				{!no_gl && (
 					<div ref={hint} className="st-cta__hint">
@@ -3535,4 +4328,4 @@ export default function CTASection({ startHref = '/contact', logoSrc = '/images/
 			</div>
 		</section>
 	)
-} 
+}

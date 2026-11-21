@@ -26,6 +26,7 @@ import {
 } from "react";
 import type { CSSProperties, ReactElement } from "react";
 import HTMLFlipBook from "react-pageflip";
+import { SpaceBackdrop } from "@/components/sections/space-backdrop";
 
 /* @@CONTENT_START */
 
@@ -1887,17 +1888,9 @@ export default function WhyWorkWithUs() {
 			<style>{CSS}</style>
 
 			<div className="wwu-sticky" ref={stickyRef}>
-				<Stars count={lite ? 36 : mobile ? 44 : 64} twinkle={!lite} />
+	<SpaceBackdrop lite={lite} />
 
-				<header className="wwu-head" style={{ width: headW }}>
-					<Star size={mobile ? 22 : 30} />
-					<h2>
-						Why work with <span>ShivayTech</span>
-					</h2>
-					<p className="wwu-now" key={active}>
-						{active < 0 ? "Six reasons, one table. Keep scrolling." : REASONS[active].title}
-					</p>
-				</header>
+		
 
 				{armed && (
 					<LiteCtx.Provider value={lite}>

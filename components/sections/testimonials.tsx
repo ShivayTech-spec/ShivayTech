@@ -2,6 +2,7 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react"
 import type { MutableRefObject, PointerEvent as ReactPointerEvent } from "react"
+import { SpaceBackdrop } from "@/components/sections/space-backdrop"
 
 /* ------------------------------------------------------------------ */
 /*  DATA: replace with your real client reviews                        */
@@ -1366,7 +1367,12 @@ const CSS = `
 .st-sec{position:relative;height:320vh;height:320svh;background:#000;overflow-x:clip}
 .st-stage{position:sticky;top:0;width:100%;height:100vh;height:100svh;overflow:hidden;contain:layout paint;
   -webkit-tap-highlight-color:transparent;
-  background:radial-gradient(ellipse 60% 45% at 25% 22%,rgba(88,40,160,.2),transparent 70%),
+
+
+
+
+
+
   radial-gradient(ellipse 55% 40% at 78% 74%,rgba(20,70,200,.2),transparent 70%),
   radial-gradient(ellipse at center,#050b24 0%,#02040f 55%,#000 100%)}
 .st-card{position:absolute;left:50%;top:50%;translate:-50% -50%;opacity:0;pointer-events:none;cursor:grab;touch-action:none;
@@ -1628,11 +1634,13 @@ export default function Testimonials() {
 	}
 
 	/* ---- render ---- */
+	
 	return (
-		<section ref={sectionRef} className="st-sec" aria-label="Client testimonials">
-			<style>{CSS}</style>
-			<div ref={stageRef} className="st-stage">
-				{near && <GalaxyLayer progressRef={progressRef} hotRef={hotRef} flashRef={flashRef} hitRef={hitRef} />}
+	<section ref={sectionRef} className="st-sec" aria-label="Client testimonials">
+		<style>{CSS}</style>
+		<div ref={stageRef} className="st-stage">
+			<SpaceBackdrop lite={compact} />
+			{near && <GalaxyLayer progressRef={progressRef} hotRef={hotRef} flashRef={flashRef} hitRef={hitRef} />}
 
 				{/* sound on / off (44px tap target, respects notches) */}
 				<button
