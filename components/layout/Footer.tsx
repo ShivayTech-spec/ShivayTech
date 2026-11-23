@@ -695,10 +695,10 @@ const Arrow = () => (
 
 const exploreLinks = [
   { label: 'Home', href: '/' },
-  { label: 'About', href: '/about' },
-  { label: 'Our Work', href: '/work' },
+  { label: 'About', href: '/About' },
+  { label: 'Our Work', href: '/OurWork' },
   { label: 'Offers', href: '/offers' },
-  { label: 'Contact Us', href: '/contact' },
+  { label: 'Contact Us', href: '/Contact' },
 ];
 
 const servicesLeft: { label: string; href: string; icon: ReactNode }[] = [
@@ -732,11 +732,11 @@ const servicesRight: { label: string; href: string; icon: ReactNode }[] = [
 ];
 
 const socials: { label: string; href: string; icon: ReactNode }[] = [
-  { label: 'LinkedIn', href: '#', icon: <svg viewBox="0 0 24 24" fill="#fff"><path d="M4.98 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5ZM3 9.75h4v11.5H3V9.75Zm6.5 0h3.8v1.6h.06c.53-1 1.84-2.05 3.78-2.05 4.04 0 4.86 2.66 4.86 6.1v5.85h-4v-5.19c0-1.24-.02-2.83-1.73-2.83-1.73 0-2 1.35-2 2.74v5.28h-4V9.75Z" /></svg> },
-  { label: 'Instagram', href: '#', icon: <svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth={2} strokeLinecap="round"><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.3" cy="6.7" r="1" fill="#fff" stroke="none" /></svg> },
+  { label: 'LinkedIn', href: 'https://www.linkedin.com/in/shivay-tech-714b61442/', icon: <svg viewBox="0 0 24 24" fill="#fff"><path d="M4.98 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5ZM3 9.75h4v11.5H3V9.75Zm6.5 0h3.8v1.6h.06c.53-1 1.84-2.05 3.78-2.05 4.04 0 4.86 2.66 4.86 6.1v5.85h-4v-5.19c0-1.24-.02-2.83-1.73-2.83-1.73 0-2 1.35-2 2.74v5.28h-4V9.75Z" /></svg> },
+  { label: 'Instagram', href: 'https://www.instagram.com/shivay___tech/', icon: <svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth={2} strokeLinecap="round"><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.3" cy="6.7" r="1" fill="#fff" stroke="none" /></svg> },
   { label: 'GitHub', href: '#', icon: <svg viewBox="0 0 24 24" fill="#fff"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.5 9.5 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2Z" /></svg> },
-  { label: 'Facebook', href: '#', icon: <svg viewBox="0 0 24 24" fill="#fff"><path d="M13.5 21v-7.5h2.5l.5-3h-3V8.6c0-.87.3-1.6 1.6-1.6h1.5V4.3C16.3 4.26 15.4 4.2 14.4 4.2c-2.4 0-4 1.45-4 4.1v2.2H8v3h2.4V21h3.1Z" /></svg> },
-  { label: 'YouTube', href: '#', icon: <svg viewBox="0 0 24 24" fill="none"><rect x="2.5" y="5.5" width="19" height="13" rx="4" stroke="#fff" strokeWidth={2} /><path d="m10 9 5 3-5 3V9Z" fill="#fff" /></svg> },
+  { label: 'Facebook', href: 'https://www.facebook.com/profile.php?id=61596703836969', icon: <svg viewBox="0 0 24 24" fill="#fff"><path d="M13.5 21v-7.5h2.5l.5-3h-3V8.6c0-.87.3-1.6 1.6-1.6h1.5V4.3C16.3 4.26 15.4 4.2 14.4 4.2c-2.4 0-4 1.45-4 4.1v2.2H8v3h2.4V21h3.1Z" /></svg> },
+  { label: 'YouTube', href: 'https://www.youtube.com/channel/UCZrOF2e1WPKF0RtE3jSTCVg', icon: <svg viewBox="0 0 24 24" fill="none"><rect x="2.5" y="5.5" width="19" height="13" rx="4" stroke="#fff" strokeWidth={2} /><path d="m10 9 5 3-5 3V9Z" fill="#fff" /></svg> },
 ];
 
 /* ---------------------------- component ---------------------------- */
@@ -760,9 +760,9 @@ const Footer = forwardRef<FooterHandle, FooterProps>(function Footer(
     backgroundOptions,
     logoSrc = '/images/nav.png',
     email = 'hello.shivaytech@gmail.com',
-    phone = '+91 98765 43210',
+    phone = '+91 80919 65901',
     location = 'Chandigarh, India',
-    hours = 'Mon - Sat: 9:00 AM - 8:00 PM',
+    hours = 'Quick & Reliable Support',
     onSubscribe,
     onWatchStory,
   },

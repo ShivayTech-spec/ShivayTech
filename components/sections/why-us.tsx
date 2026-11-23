@@ -149,7 +149,7 @@ const REASONS: Reason[] = [
 			type: "Fashion brand",
 			detail: "Replace this line with what you maintain and grow for this client.",
 			tags: ["Maintenance", "Google Ads", "Meta Ads"],
-			image: "/images/shivay-fashion.jpg",
+			image: "/images/image.png",
 		},
 		look: { shirt: "#7cb7ff", hair: "#2a2018", skin: "#a8714a", hairStyle: "buzz", beard: true, item: "phone" },
 	},

@@ -3,6 +3,7 @@ import "./globals.css";
 
 import Navbar from "../components/layout/Navbar";
 import Footer from "../components/layout/Footer";
+import GuideBot from "@/components/layout/GuideBot";
 
 export const metadata: Metadata = {
   title: {
@@ -23,6 +24,7 @@ export default function RootLayout({
       <body>
         <Navbar />
         <main>{children}</main>
+        <GuideBot />
         <Footer />
       </body>
     </html>

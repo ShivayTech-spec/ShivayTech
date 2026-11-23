@@ -13,7 +13,7 @@ const SERVICES = [
   { name: "Web Development", image: "/images/web-development.jpg" },
   { name: "Web Redesign", image: "/images/web-redesign.jpg" },
   { name: "Web Maintenance", image: "/images/web-maintenance.jpg" },
-  { name: "SEO Optimization", image: "/images/seo.jpg" },
+  { name: "SEO Optimization", image: "/images/SEO.jpg" },
   { name: "Google Ads", image: "/images/google-ads.jpg" },
   { name: "Meta Ads", image: "/images/metaads.jpg" },
   { name: "Google Business Profile", image: "/images/google-business-profile.jpg" },

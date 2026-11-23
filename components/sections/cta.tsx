@@ -689,7 +689,7 @@ function st_patch_texture() {
 
 /* astronaut */
 function build_astronaut(fab: THREE.Texture, patch_tex: THREE.Texture) {
-	const suit = phys({ color: '#f0f1f4', roughness: 0.78, bumpMap: fab, bumpScale: 1.5, sheen: 0.5, sheenRoughness: 0.8, sheenColor: new THREE.Color('#fff') })
+const suit = phys({ color: '#c9ccd3', roughness: 0.78, bumpMap: fab, bumpScale: 1.5, sheen: 0.2, sheenRoughness: 0.8, sheenColor: new THREE.Color('#fff') })
 	const dusty = phys({ color: '#c4c4c8', roughness: 0.9, bumpMap: fab, bumpScale: 1.5 })
 	const metal = std('#bfc6d1', 0.28, 0.95)
 	const dark = std('#1d2027', 0.65, 0.25)
@@ -799,7 +799,7 @@ function build_cat(fab: THREE.Texture, patch_tex: THREE.Texture) {
 	const b = new THREE.Group()
 	const state = { hover: false, walking: false, ph: 0, mouth: 0, joy: 0, wave: 0, nod: 0, hop: 0, last_click: 0 }
 
-	const suit = phys({ color: '#f4f5f8', roughness: 0.62, bumpMap: fab, bumpScale: 0.8, sheen: 0.6, sheenRoughness: 0.7, sheenColor: new THREE.Color('#fff') })
+	const suit = phys({ color: '#cdd0d7', roughness: 0.7, bumpMap: fab, bumpScale: 0.8, sheen: 0.2, sheenRoughness: 0.7, sheenColor: new THREE.Color('#fff') })
 	const dusty = phys({ color: '#d6d8de', roughness: 0.85, bumpMap: fab, bumpScale: 0.8 })
 	const metal = std('#c9d0db', 0.28, 0.9)
 	const dark = std('#1d2027', 0.6, 0.25)
@@ -1182,7 +1182,7 @@ function make_cloth(w: number, h: number, sx: number, sy: number, fab: THREE.Tex
 	const bump = fab.clone()
 	bump.repeat.set(10, 8)
 	bump.needsUpdate = true
-	const mat = new THREE.MeshStandardMaterial({ color: '#fff', roughness: 0.92, side: THREE.DoubleSide, bumpMap: bump, bumpScale: 1 })
+	const mat = new THREE.MeshStandardMaterial({ color: '#c4c8ce', roughness: 0.92, side: THREE.DoubleSide, bumpMap: bump, bumpScale: 1 })
 	const group = at(new THREE.Group(), dir * 0.04, y, 0)
 	const rod = mesh(new THREE.CylinderGeometry(0.016, 0.016, w + 0.06, 10), rod_mat, (dir * w) / 2, 0.01, 0)
 	rod.rotation.z = Math.PI / 2
@@ -1951,7 +1951,7 @@ function create_bloom(renderer: THREE.WebGLRenderer, scene: THREE.Scene, cam: TH
 	const rt = new THREE.WebGLRenderTarget(Math.max(1, w * pr), Math.max(1, h * pr), { type: THREE.HalfFloatType, samples: 4 })
 	const composer = new EffectComposer(renderer, rt)
 	composer.addPass(new RenderPass(scene, cam))
-	const pass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.45, 0.6, 0.78) // strength, radius, threshold
+	const pass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.35, 0.5, 1.6)// strength, radius, threshold
 	composer.addPass(pass)
 	composer.addPass(new OutputPass()) // tone mapping + colour space happen here
 	composer.setPixelRatio(pr)
