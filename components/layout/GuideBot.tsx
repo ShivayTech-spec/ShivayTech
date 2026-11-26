@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * GuideBot — ShivayTech 3D guide robot (dark glass sphere with a very thin crescent shine, pale cyan pill eyes)
+ * GuideBot — ShivayTech 3D guide robot (glossy black glass sphere, cyan pill eyes)
  * + AI receptionist: clicking the robot opens the chat panel (ReceptionistChat).
  *
  * Put at: components/layout/GuideBot.tsx
@@ -21,6 +21,7 @@ import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import gsap from "gsap";
 
 // loaded only when a visitor first touches the robot, so it adds nothing to page load
@@ -193,73 +194,67 @@ export default function GuideBot() {
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setClearColor(0x000000, 0);
-    // (no tone mapping: the whole glass look is painted by the shaders below)
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 30);
     camera.position.set(0, 0, 5.7);
 
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmrem.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    roomEnv.dispose();
+
+    const key = new THREE.DirectionalLight(0xffffff, 1.6);
+    key.position.set(-3, 4, 5);
+    const rim = new THREE.DirectionalLight(0x4aa8ff, 1.2);
+    rim.position.set(4, -1, -3);
+    scene.add(key, rim);
+
     const root = new THREE.Group();
     scene.add(root);
 
-    // Both glass layers use only the view-space normal, so the light stays fixed on screen
-    // (upper right) however the robot leans or turns its eyes.
-    const glassVert = /* glsl */ `
-      varying vec3 vN;
-      void main(){
-        vN = normalize(normalMatrix * normal);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`;
-
-    // dark glass body: near-black, faint grey sheen toward the lit side
+    // glossy black glass body
     const bodyGeo = new THREE.SphereGeometry(1, 96, 96);
-    const bodyMat = new THREE.ShaderMaterial({
-      vertexShader: glassVert,
-      fragmentShader: /* glsl */ `
-        void main(){ gl_FragColor = vec4(0.004, 0.006, 0.009, 1.0); }
-      `,
+    const bodyMat = new THREE.MeshPhysicalMaterial({
+      color: 0x06080a,
+      roughness: 0.1,
+      metalness: 0.05,
+      clearcoat: 1,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 1.5,
     });
-    // body is intentionally NOT added: the sphere stays see-through (page shows through), only rim, shine and eyes are drawn
+    root.add(new THREE.Mesh(bodyGeo, bodyMat));
 
-    // glass shell: hairline rim + a VERY THIN crescent shine at the upper right
-    // (pure additive, so it can never hide the eyes)
+    // glass shell: rim light + soft window reflections (additive, never hides the eyes)
     const shellGeo = new THREE.SphereGeometry(1.035, 96, 96);
     const shellMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      blending: THREE.CustomBlending,
-      blendEquation: THREE.AddEquation,
-      blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneFactor,
-      vertexShader: glassVert,
-      fragmentShader: /* glsl */ `
-        varying vec3 vN;
-        float sm(float a, float b, float x){ float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+      blending: THREE.AdditiveBlending,
+      uniforms: { uRim: { value: new THREE.Color(0.55, 0.85, 0.95) } },
+      vertexShader: /* glsl */ `
+        varying vec3 vN; varying vec3 vV;
         void main(){
-          vec2 p = normalize(vN).xy * 1.035;          // screen position, body edge = 1.0
-          float r = length(p);
-          vec2 dir = p / max(r, 1e-4);
-          vec2 ld = normalize(vec2(0.80, 0.62));        // where the light comes from
-
-          // outer rim: thin hairline, brightest on the left / upper left
-          float rim = sm(0.985, 0.998, r) * (1.0 - sm(1.008, 1.025, r));
-          float leftSide = dot(dir, normalize(vec2(-0.8, 0.45))) * 0.5 + 0.5;
-          vec3 c = vec3(0.72, 0.76, 0.80) * rim * (0.16 + 0.55 * leftSide);
-
-          // inner edge of the glass thickness: hairline at the lower right
-          float ring = 1.0 - sm(0.0, 0.007, abs(length(p - vec2(-0.045, 0.045)) - 0.93));
-          float lowRight = sm(-0.1, 0.6, dot(dir, normalize(vec2(0.7, -0.7))));
-          c += vec3(0.62, 0.67, 0.72) * ring * lowRight * 0.30;
-
-          // crescent shine: a very thin sliver near the upper-right edge
-          float outer = 1.0 - sm(0.945, 0.965, r);                               // keeps a tiny dark gap before the rim
-          float inner = sm(0.0, 0.012, length(p - vec2(-0.02, -0.015)) - 0.94);  // 0.93 = thin; 0.90 = thicker; 0.95 = hairline
-          float ang = sm(0.1, 0.3, dot(dir, ld));                                // length of the sliver around the sphere
-          float band = outer * inner * ang;
-          float grad = 0.55 + 0.45 * sm(0.40, 0.95, r);
-          c += vec3(0.82, 0.88, 0.92) * band * grad * 0.90;                      // 0.60 = brightness
-
-          gl_FragColor = vec4(c, max(c.r, max(c.g, c.b)));
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vN = normalize(normalMatrix * normal);
+          vV = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uRim; varying vec3 vN; varying vec3 vV;
+        void main(){
+          vec3 n = normalize(vN); vec3 v = normalize(vV);
+          float f = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+          vec3 L1 = normalize(vec3(-0.55, 0.65, 0.6));
+          float s1 = pow(max(dot(reflect(-L1, n), v), 0.0), 60.0);
+          float soft = pow(max(dot(n, L1), 0.0), 6.0) * 0.10;
+          vec3 L2 = normalize(vec3(0.6, -0.5, 0.5));
+          float s2 = pow(max(dot(reflect(-L2, n), v), 0.0), 24.0) * 0.25;
+          vec3 c = uRim * f * 0.9 + vec3(1.0) * (s1 * 0.9 + soft) + vec3(0.6, 0.8, 0.9) * s2;
+          gl_FragColor = vec4(c, 1.0);
         }`,
     });
     root.add(new THREE.Mesh(shellGeo, shellMat));
@@ -273,20 +268,20 @@ export default function GuideBot() {
     gc.width = gc.height = 64;
     const gctx = gc.getContext("2d")!;
     const grad = gctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-    grad.addColorStop(0, "rgba(134,214,214,0.9)");
-    grad.addColorStop(0.4, "rgba(100,200,210,0.22)");
+    grad.addColorStop(0, "rgba(143,232,230,0.9)");
+    grad.addColorStop(0.4, "rgba(80,200,230,0.25)");
     grad.addColorStop(1, "rgba(0,0,0,0)");
     gctx.fillStyle = grad;
     gctx.fillRect(0, 0, 64, 64);
     const glowTex = new THREE.CanvasTexture(gc);
     glowTex.colorSpace = THREE.SRGBColorSpace;
 
-    const GLOW_OPACITY = 0.1;
-    const EYE_ANGLE = 0.265; // each eye's angle around the sphere (about 15°)
+    const GLOW_OPACITY = 0.5;
+    const EYE_ANGLE = Math.asin(0.36); // each eye's angle around the sphere (about 21°)
 
     // Eyes are capsules bent onto the sphere surface in the vertex shader. Blinking squashes the
     // eye's latitude (not its size), so it always hugs the glass and never sinks into the body.
-    const eyeGeo = new THREE.CapsuleGeometry(0.1, 0.3, 10, 24);
+    const eyeGeo = new THREE.CapsuleGeometry(0.075, 0.3, 10, 24);
     const mkEyeMat = (a: number) =>
       new THREE.ShaderMaterial({
         uniforms: { uA: { value: a }, uSy: { value: 1 } },
@@ -300,7 +295,7 @@ export default function GuideBot() {
             gl_Position = projectionMatrix * modelViewMatrix * vec4(q, 1.0);
           }`,
         fragmentShader: /* glsl */ `
-          void main(){ gl_FragColor = vec4(0.38, 0.76, 0.80, 1.0); }`,
+          void main(){ gl_FragColor = vec4(0.561, 0.910, 0.902, 1.0); }`,
       });
     const eyeMatL = mkEyeMat(-EYE_ANGLE);
     const eyeMatR = mkEyeMat(EYE_ANGLE);
@@ -329,7 +324,7 @@ export default function GuideBot() {
     const mkGlow = (a: number, m: THREE.SpriteMaterial) => {
       const g = new THREE.Sprite(m);
       g.position.set(Math.sin(a) * 1.03, 0, Math.cos(a) * 1.03);
-      g.scale.set(0.55, 0.95, 1);
+      g.scale.set(0.9, 1.1, 1);
       face.add(g);
       return g;
     };
@@ -925,8 +920,8 @@ export default function GuideBot() {
       sy = clamp(sy, 0.08, 1.2);
       eyeMatL.uniforms.uSy.value = sy;
       eyeMatR.uniforms.uSy.value = sy;
-      glowL.scale.y = 0.95 * sy;
-      glowR.scale.y = 0.95 * sy;
+      glowL.scale.y = 1.1 * sy;
+      glowR.scale.y = 1.1 * sy;
 
       // fade each eye's glow as it nears the edge so it never leaks outside the sphere
       const pitchCos = Math.cos(face.rotation.x);
@@ -990,6 +985,8 @@ export default function GuideBot() {
       glowMatL.dispose();
       glowMatR.dispose();
       glowTex.dispose();
+      envRT.dispose();
+      pmrem.dispose();
       renderer.dispose();
     };
   }, []);

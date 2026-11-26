@@ -5,6 +5,7 @@
 
 import { NextResponse } from "next/server";
 import { handleClientMessage } from "@/lib/receptionist/brain";
+import { aiConfigured } from "@/lib/receptionist/llm";
 import { incr } from "@/lib/receptionist/store";
 
 export const maxDuration = 60;
@@ -12,7 +13,7 @@ export const maxDuration = 60;
 const CID = /^[A-Za-z0-9-]{16,64}$/;
 
 export async function POST(req: Request) {
-  if (!process.env.ANTHROPIC_API_KEY) {
+  if (!aiConfigured()) {
     return NextResponse.json({ error: "The assistant is not configured yet." }, { status: 500 });
   }
 

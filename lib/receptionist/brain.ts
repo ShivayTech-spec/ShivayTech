@@ -2,24 +2,34 @@
  * The receptionist brain. Website chat, WhatsApp and Instagram all call handleClientMessage().
  * Put at: lib/receptionist/brain.ts
  *
- * Env: ANTHROPIC_API_KEY, ANTHROPIC_MODEL (optional), DAILY_MESSAGE_CAP (optional), LEADS_WEBHOOK_URL (optional)
+ * Env: none needed (built-in brain). Optional: AI_PROVIDER + a key (see llm.ts), DAILY_MESSAGE_CAP, LEADS_WEBHOOK_URL
  */
 
 import { buildSystemPrompt, getTaught } from "./knowledge";
+import { createSession, LlmError, provider, type ToolDef } from "./llm";
+import { localReply } from "./local";
 import { bump, dayKey, incr, kvGet, kvSet, listGet, listSet, setNX } from "./store";
 import { alertOwner, channelLabel, forwardToOwner, tgSend } from "./telegram";
 import type { Channel, Conv, ConvMsg, Lead, Role, Score } from "./types";
 
-const MODEL = process.env.ANTHROPIC_MODEL || "claude-haiku-5-5"; // fast and cheap; use a bigger model for deeper answers
 const MAX_CHARS = 800;
 const DAILY_CAP = Number(process.env.DAILY_MESSAGE_CAP) || 1500; // hard stop on total bot messages per day (protects your API bill)
 const PER_CHAT_DAILY_CAP = 80;
 const CONV_TTL = 60 * 86400;
 
 const BUSY = "Our assistant is very busy right now. Please message the team directly and they will help you.";
-const TROUBLE = "Sorry, I'm having trouble right now. I've let the team know and they will get back to you.";
 const MEDIA_REPLY =
   "Thanks for sending that. I can only read text messages, so I've passed it to the team and they will take a look. You can also type your question here.";
+
+// Put in front of the built-in brain's "I'm not sure, the team will answer" reply when the AI service is down.
+// (local.ts already asks for name and contact after it, so we only add the apology.)
+const AI_DOWN_PREFIX: Record<"en" | "hi", string> = {
+  en: "Sorry, I'm having a technical problem on my side right now. ",
+  hi: "Sorry, abhi mere side par technical problem aa rahi hai. ",
+};
+
+// After an AI failure, skip the AI for this many seconds so visitors don't wait through retries on every message.
+const AI_COOLDOWN_SEC = 60;
 
 export type BrainInput = { channel: Channel; userId: string; text: string; page?: string; name?: string };
 export type BrainOutput = { reply: string | null; chips: string[]; handoff: boolean; conv: Conv | null };
@@ -68,12 +78,7 @@ export const humanActive = (conv: Conv) => Date.now() < conv.humanUntil;
 
 /* ── Claude ── */
 
-type Block =
-  | { type: "text"; text: string }
-  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> };
-type ApiMsg = { role: "user" | "assistant"; content: string | unknown[] };
-
-const TOOLS = [
+const TOOLS: ToolDef[] = [
   {
     name: "notify_owner",
     description:
@@ -110,22 +115,7 @@ const TOOLS = [
   },
 ];
 
-async function callClaude(system: string, messages: ApiMsg[]): Promise<{ content: Block[]; stop_reason: string }> {
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": process.env.ANTHROPIC_API_KEY as string,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({ model: MODEL, max_tokens: 400, system, tools: TOOLS, messages }),
-    signal: AbortSignal.timeout(25_000),
-  });
-  if (!r.ok) throw new Error(`anthropic ${r.status}: ${await r.text()}`);
-  return (await r.json()) as { content: Block[]; stop_reason: string };
-}
-
-function toApi(conv: Conv): ApiMsg[] {
+function toApi(conv: Conv): { role: "user" | "assistant"; content: string }[] {
   const out: { role: "user" | "assistant"; content: string }[] = [];
   for (const m of conv.msgs.slice(-24)) {
     const role = m.role === "user" ? "user" : "assistant";
@@ -169,6 +159,20 @@ async function postLeadWebhook(lead: Lead, conv: Conv) {
   }
 }
 
+/**
+ * Safety net: when the owner could not be alerted (for example Telegram is not configured),
+ * keep the alert in a list so it is not lost. Read it later with listGet("missed_alerts").
+ */
+async function saveMissedAlert(conv: Conv, reason: string, summary: string, question: string) {
+  try {
+    const list = await listGet<{ convKey: string; contact?: string; name?: string; reason: string; summary: string; question: string; ts: number }>("missed_alerts");
+    list.push({ convKey: conv.key, contact: conv.contact, name: conv.name, reason, summary, question: question.slice(0, 300), ts: Date.now() });
+    await listSet("missed_alerts", list.slice(-200));
+  } catch (err) {
+    console.error("[receptionist] could not save missed alert", err);
+  }
+}
+
 async function runNotify(conv: Conv, input: Record<string, unknown>, question: string): Promise<string> {
   if (conv.alerts >= 6) return "The team was already alerted several times for this chat. Just reassure the visitor.";
   conv.alerts += 1;
@@ -180,6 +184,7 @@ async function runNotify(conv: Conv, input: Record<string, unknown>, question: s
     await listSet("unanswered", list.slice(-100));
   }
   const ok = await alertOwner(conv, `Needs you: ${reason.replace(/_/g, " ")}`, [summary], question);
+  if (!ok) await saveMissedAlert(conv, reason, summary, question);
   return ok
     ? "Owner alerted. Tell the visitor the team will get back to them."
     : "Could not alert the team automatically. Ask the visitor to message the team on WhatsApp.";
@@ -258,44 +263,76 @@ export async function handleClientMessage(inp: BrainInput): Promise<BrainOutput>
     return { reply: null, chips: [], handoff: true, conv };
   }
 
-  const system = buildSystemPrompt({ channel: conv.channel, page: conv.page, taught: await getTaught() });
-  const convo: ApiMsg[] = toApi(conv);
+  const taught = await getTaught();
   let reply = "";
   let alerted = false;
+  let useLocal = provider() === "local";
+  let aiFailed = false; // true only when a real AI provider was set up but the call failed
 
-  try {
-    for (let round = 0; round < 4; round++) {
-      const data = await callClaude(system, convo);
-      const out = data.content
-        .filter((b): b is Extract<Block, { type: "text" }> => b.type === "text")
-        .map((b) => b.text)
-        .join("\n")
-        .trim();
-      if (out) reply = out;
-      if (data.stop_reason !== "tool_use") break;
+  // Circuit breaker: the AI failed a moment ago, so go straight to the built-in brain instead of retrying again.
+  if (!useLocal && (await kvGet<number>("aidown"))) {
+    useLocal = true;
+    aiFailed = true;
+  }
 
-      convo.push({ role: "assistant", content: data.content });
-      const results: unknown[] = [];
-      for (const b of data.content) {
-        if (b.type !== "tool_use") continue;
-        let res = "Unknown tool.";
-        if (b.name === "notify_owner") {
-          res = await runNotify(conv, b.input, text);
-          alerted = true;
-        } else if (b.name === "save_lead") {
-          res = await runSaveLead(conv, b.input, text);
-          alerted = true;
+  if (!useLocal) {
+    try {
+      const system = buildSystemPrompt({ channel: conv.channel, page: conv.page, taught });
+      const session = createSession(system, toApi(conv), TOOLS);
+      for (let round = 0; round < 4; round++) {
+        const turn = await session.step();
+        if (turn.text) reply = turn.text;
+        if (!turn.calls.length) break;
+
+        const results: { id: string; name: string; result: string }[] = [];
+        for (const c of turn.calls) {
+          let res = "Unknown tool.";
+          if (c.name === "notify_owner") {
+            res = await runNotify(conv, c.input, text);
+            alerted = true;
+          } else if (c.name === "save_lead") {
+            res = await runSaveLead(conv, c.input, text);
+            alerted = true;
+          }
+          results.push({ id: c.id, name: c.name, result: res });
         }
-        results.push({ type: "tool_result", tool_use_id: b.id, content: res });
+        session.addToolResults(results);
       }
-      convo.push({ role: "user", content: results });
+    } catch (err) {
+      console.error("[receptionist] AI failed, using the built-in brain instead", err);
+      // Limit reached or a bad key: the built-in brain keeps answering. Only tell the owner if it is not a plain rate limit.
+      if (!(err instanceof LlmError && err.status === 429)) {
+        const hint =
+          err instanceof LlmError && [400, 401, 403, 404].includes(err.status)
+            ? "\n\nCheck your API key and model name in .env.local, then restart the server."
+            : "";
+        if (await setNX("erralert", 3600)) {
+          await tgSend(`The AI service failed, so the built-in brain answered instead.\n\n${String(err).slice(0, 300)}${hint}`);
+        }
+      }
+      useLocal = true;
+      aiFailed = true;
+      await kvSet("aidown", 1, AI_COOLDOWN_SEC);
     }
-  } catch (err) {
-    console.error("[receptionist] brain failed", err);
-    if (await setNX("erralert", 3600)) await tgSend(`The assistant hit an error and could not answer a client. Check your server logs.\n\n${String(err).slice(0, 300)}`);
-    addMsg(conv, "assistant", TROUBLE);
+  }
+
+  if (useLocal) {
+    const r = localReply(conv, text, taught);
+    let replyText = r.reply;
+    const chips = r.chips;
+
+    // The AI is down and the built-in brain has no answer: say so honestly. local.ts then asks for the
+    // visitor's name and contact, so the team can reach them.
+    const notifyReason = r.notify ? s((r.notify as Record<string, unknown>).reason, 40) : "";
+    if (aiFailed && notifyReason === "unknown_answer") {
+      replyText = `${AI_DOWN_PREFIX[conv.lang === "hi" ? "hi" : "en"]}${replyText}`;
+    }
+
+    if (r.notify) await runNotify(conv, r.notify, text);
+    if (r.lead) await runSaveLead(conv, r.lead, text);
+    addMsg(conv, "assistant", replyText);
     await saveConv(conv);
-    return { reply: TROUBLE, chips: [], handoff: false, conv };
+    return { reply: replyText, chips, handoff: false, conv };
   }
 
   const parsed = splitChips(reply || (alerted ? "Thanks, I've passed this to the team and they will get back to you." : "Thanks for your message. Our team will get back to you shortly."));
