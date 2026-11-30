@@ -778,14 +778,14 @@ const HeroContent = memo(function HeroContent({ els }: { els: Els }) {
 			</div>
 
 			<div ref={bind(els, "ctaRow")} className="hero-cta-row" style={{ pointerEvents: "auto" }}>
-				<a href="#contact" className="hero-btn hero-btn-primary">
+				<a href="/Contact" className="hero-btn hero-btn-primary">
 					Get a Quote
 					<svg width="18" height="18" viewBox="0 0 24 24" {...stroke} aria-hidden="true">
 						<line x1="5" y1="12" x2="19" y2="12" />
 						<polyline points="12 5 19 12 12 19" />
 					</svg>
 				</a>
-				<a href="#work" className="hero-btn hero-btn-secondary">
+				<a href="/OurWork" className="hero-btn hero-btn-secondary">
 					<svg width="18" height="18" viewBox="0 0 24 24" {...stroke} aria-hidden="true">
 						<polygon points="6 4 20 12 6 20 6 4" />
 					</svg>

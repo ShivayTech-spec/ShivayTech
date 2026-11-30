@@ -29,7 +29,7 @@ const REVIEWS: Review[] = [
 		role: "Founder, Mehta Digital",
 		text: "ShivayTech delivered our website ahead of schedule and the quality blew us away. Highly recommended!",
 		rating: 5,
-		fx: -0.31, fy: -0.27, mx: -0.16, my: -0.36, tilt: -4,
+		fx: -0.31, fy: -0.25, mx: -0.16, my: -0.3, tilt: -4,
 	},
 	{
 		id: 1,
@@ -37,7 +37,7 @@ const REVIEWS: Review[] = [
 		role: "CEO, Brightpath Studio",
 		text: "Professional team, clean design and great communication from start to finish.",
 		rating: 5,
-		fx: 0.31, fy: -0.29, mx: 0.16, my: -0.22, tilt: 3,
+		fx: 0.31, fy: -0.27, mx: 0.16, my: -0.18, tilt: 3,
 	},
 	{
 		id: 2,
@@ -45,7 +45,7 @@ const REVIEWS: Review[] = [
 		role: "Marketing Head",
 		text: "Our traffic and leads went up after the redesign. The attention to detail is unreal.",
 		rating: 5,
-		fx: -0.36, fy: 0.06, mx: -0.16, my: -0.08, tilt: 5,
+		fx: -0.36, fy: 0.06, mx: -0.16, my: -0.06, tilt: 5,
 	},
 	{
 		id: 3,
@@ -97,7 +97,7 @@ const pointInPoly = (x: number, y: number, poly: Pt[]) => {
 /* ------------------------------------------------------------------ */
 /*  Sound: synthesised with the Web Audio API (no audio files)         */
 /*  - a low cosmic hum while a review hovers over the galaxy           */
-/*  - "warp whoosh + bloop + sub thump + chime" when one is swallowed  */
+/*  - warp whoosh + bloop + sub thump + chime when one is swallowed    */
 /* ------------------------------------------------------------------ */
 function createGalaxySound() {
 	let ctx: AudioContext | null = null
@@ -120,7 +120,7 @@ function createGalaxySound() {
 			master.connect(comp)
 			comp.connect(ctx.destination)
 
-			// light synthetic reverb tail (short + mono = cheap to build, no hitch on first grab)
+			// short mono reverb tail (cheap to build)
 			const len = Math.floor(ctx.sampleRate * 0.8)
 			const imp = ctx.createBuffer(1, len, ctx.sampleRate)
 			const d = imp.getChannelData(0)
@@ -225,7 +225,7 @@ function createGalaxySound() {
 				o.stop(st + dur + 0.02)
 			}
 
-			/* 1. airy warp whoosh */
+			// airy warp whoosh
 			const n = c.createBufferSource()
 			n.buffer = nb
 			const bp = c.createBiquadFilter()
@@ -243,13 +243,11 @@ function createGalaxySound() {
 			n.start(t)
 			n.stop(t + 0.3)
 
-			/* 2. glassy "bloop" sucking in */
+			// glassy bloop + sub thump
 			tone("sine", 1500, 240, t, 0.17, 0.32)
-
-			/* 3. tight sub thump */
 			tone("sine", 100, 40, t + 0.13, 0.4, 0.65)
 
-			/* 4. bright pentatonic chime (edit these notes to change the vibe) */
+			// pentatonic chime (edit these notes to change the vibe)
 			;[659.25, 783.99, 987.77, 1318.51].forEach((f, i) => {
 				const st = t + 0.16 + i * 0.065
 				tone("triangle", f, f, st, 0.55, 0.1)
@@ -330,7 +328,7 @@ const project = (m: Mat, x: number, y: number, z: number, w: number, h: number):
 	return [((cx / cw) * 0.5 + 0.5) * w, (1 - ((cy / cw) * 0.5 + 0.5)) * h]
 }
 
-/** hit area of the galaxy on screen (the "dustbin" drop test + glow ring), computed on demand */
+/** hit area of the galaxy on screen (drop test + glow ring), computed on demand */
 const galaxyPoly = (m: Mat, w: number, h: number): Pt[] => {
 	const poly: Pt[] = []
 	for (let i = 0; i < 32; i++) {
@@ -344,8 +342,6 @@ type HitInfo = { mvp: Mat | null; w: number; h: number }
 
 /* ------------------------------------------------------------------ */
 /*  Galaxy: a real 3D particle galaxy rendered with raw WebGL          */
-/*  PERF build: no cloud / noise sprites, no spikes, no streak pass,   */
-/*  8-bit bloom targets, small sprite cap, low particle counts.        */
 /* ------------------------------------------------------------------ */
 const VERT = `
 precision highp float;
@@ -380,9 +376,7 @@ void main() {
   float ang = aTheta + uSpin * speed;
 
   vec3 p = vec3(cos(ang) * aR, aY, sin(ang) * aR);
-
-  float wa = p.x * 0.825 + p.z * 0.565;
-  p.y += uWarp * 0.1 * wa * aR;
+  p.y += uWarp * 0.1 * (p.x * 0.825 + p.z * 0.565) * aR;
 
   if (uJitter > 0.0) {
     p += uJitter * 0.012 * vec3(
@@ -396,12 +390,9 @@ void main() {
   gl_Position = clip;
 
   float tw = 1.0;
-  if (uTwinkle > 0.0) {
-    tw = 1.0 + uTwinkle * sin(uTime * uTwSpeed * (1.5 + aSeed * 4.0) + aSeed * 60.0);
-  }
+  if (uTwinkle > 0.0) tw = 1.0 + uTwinkle * sin(uTime * uTwSpeed * (1.5 + aSeed * 4.0) + aSeed * 60.0);
 
-  float size = aSize * (1.0 + uBoost * 0.12);
-  float raw = size * uPx / clip.w;
+  float raw = aSize * (1.0 + uBoost * 0.12) * uPx / clip.w;
   gl_PointSize = clamp(raw, 1.0, uMaxPt);
 
   float rv = mix(clamp(uReveal * 2.0, 0.0, 1.0), clamp((uReveal * 1.45 - aR) * 3.5, 0.0, 1.0), uRadial);
@@ -447,11 +438,11 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a)
 const gauss = () => (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 1.73
 const expR = (h: number) => -h * Math.log(1 - Math.random() * (1 - Math.exp(-1 / h)))
 
-/** spiral arm centre-line: 4 arms, slightly irregular, starting at the bar ends */
+/** spiral arm centre-line: 4 slightly irregular arms starting at the bar ends */
 const armTheta = (k: number, r: number) =>
 	0.5 + k * (Math.PI / 2) + 2.7 * Math.log(1 + r * 9) + 0.11 * Math.sin(r * 13 + k * 1.7)
 
-/** two strong arms (0 & 2) and two weaker ones (1 & 3), like the Milky Way */
+/** two strong arms (0 & 2) and two weaker ones (1 & 3) */
 const pickArm = () => (Math.random() < 0.62 ? (Math.random() < 0.5 ? 0 : 2) : Math.random() < 0.5 ? 1 : 3)
 
 /** star clusters along the arms: makes the arms knotty & organic */
@@ -493,7 +484,7 @@ const hazeColor = (r: number) => {
 	return mix([0.2, 0.4, 1], [0.1, 0.7, 1], (r - 0.65) / 0.35)
 }
 
-/** growable typed-array point list */
+/** growable typed-array point list (9 floats per point) */
 class Pts {
 	d: Float32Array
 	n = 0
@@ -534,40 +525,29 @@ function buildSteps(gl: WebGLRenderingContext, k: number, sets: StarSet[], calm:
 	const steps: (() => void)[] = []
 	const clumps = makeClumps(220)
 	const clump = () => inClump(clumps[(Math.random() * clumps.length) | 0])
+	const tw = (v: number) => (calm ? 0 : v)
 
 	const finish = (pts: Pts, o: Partial<Omit<StarSet, "buf" | "count">>) => {
 		const buf = gl.createBuffer()
-		if (!buf) return // context lost mid-build: skip quietly
+		if (!buf) return
 		gl.bindBuffer(gl.ARRAY_BUFFER, buf)
 		gl.bufferData(gl.ARRAY_BUFFER, pts.data, gl.STATIC_DRAW)
-		sets.push({
-			buf,
-			count: pts.count,
-			spin: 1,
-			diff: 0.2,
-			warp: 1,
-			jitter: 0,
-			twinkle: 0,
-			twSpeed: 1,
-			radial: 1,
-			...o,
-		})
+		sets.push({ buf, count: pts.count, spin: 1, diff: 0.2, warp: 1, jitter: 0, twinkle: 0, twSpeed: 1, radial: 1, ...o })
 	}
 
 	/* 1. far background stars (spin 0 -> only camera parallax moves them) */
 	steps.push(() => {
-		const n = Math.floor(1500 * Math.max(k, 0.3))
+		const n = Math.floor(1800 * Math.max(k, 0.3))
 		const p = new Pts(n + 8)
 		for (let i = 0; i < n; i++) {
 			const rr = rand(3.5, 9)
 			const phi = Math.acos(rand(-1, 1))
-			const th = Math.random() * Math.PI * 2
 			const tint = Math.random()
 			const col = tint < 0.65 ? [0.8, 0.88, 1] : tint < 0.85 ? [1, 0.9, 0.78] : [0.85, 0.8, 1]
 			const a = 0.12 + Math.pow(Math.random(), 3) * 0.85
-			p.add(rr * Math.sin(phi), th, rr * Math.cos(phi), rand(0.01, 0.026) * (rr / 4), col, a)
+			p.add(rr * Math.sin(phi), Math.random() * Math.PI * 2, rr * Math.cos(phi), rand(0.01, 0.026) * (rr / 4), col, a)
 		}
-		finish(p, { spin: 0, diff: 0, warp: 0, twinkle: calm ? 0 : 0.35, radial: 0 })
+		finish(p, { spin: 0, diff: 0, warp: 0, twinkle: tw(0.35), radial: 0 })
 	})
 
 	/* 2. faint halo of old stars around the galaxy */
@@ -577,13 +557,12 @@ function buildSteps(gl: WebGLRenderingContext, k: number, sets: StarSet[], calm:
 		for (let i = 0; i < n; i++) {
 			const rr = rand(0.12, 1.5) * (0.5 + 0.5 * Math.random())
 			const phi = Math.acos(rand(-1, 1))
-			const th = Math.random() * Math.PI * 2
-			p.add(rr * Math.sin(phi), th, rr * Math.cos(phi) * 0.75, rand(0.0025, 0.006), mix(WARM, CREAM, Math.random()), rand(0.15, 0.5))
+			p.add(rr * Math.sin(phi), Math.random() * Math.PI * 2, rr * Math.cos(phi) * 0.75, rand(0.0025, 0.006), mix(WARM, CREAM, Math.random()), rand(0.15, 0.5))
 		}
-		finish(p, { spin: 0.2, diff: 0 , warp: 0, twinkle: calm ? 0 : 0.2 })
+		finish(p, { spin: 0.2, diff: 0, warp: 0, twinkle: tw(0.2) })
 	})
 
-	/* 3. glowing gas (few, soft, mid-size sprites: the main overdraw cost, so kept small) */
+	/* 3. glowing gas (few, soft sprites: the main overdraw cost, so kept small) */
 	steps.push(() => {
 		const n = Math.floor(1400 * Math.max(k, 0.3))
 		const p = new Pts(n + 8)
@@ -602,7 +581,7 @@ function buildSteps(gl: WebGLRenderingContext, k: number, sets: StarSet[], calm:
 		finish(p, { jitter: calm ? 0 : 0.5 })
 	})
 
-	/* 4. the main disc: tiny individual stars, built in 4 chunks so no single frame is blocked for long */
+	/* 4. the main disc: tiny individual stars, built in 4 chunks so no single frame blocks for long */
 	{
 		const discN = Math.floor(110000 * k)
 		const disc = new Pts(discN + 8)
@@ -623,11 +602,11 @@ function buildSteps(gl: WebGLRenderingContext, k: number, sets: StarSet[], calm:
 					}
 					const thick = 0.012 + 0.03 * Math.exp(-r * 4)
 					// fewer stars -> each one drawn a bit bigger so the galaxy still reads as full
-					const size = (Math.random() < 0.012 ? rand(0.007, 0.011) : rand(0.0022, 0.0048)) * (k < 1 ? 1.15 : 1)
+					const size = (Math.random() < 0.012 ? rand(0.007, 0.011) : rand(0.0022, 0.0048)) * (k < 0.4 ? 1.2 : 1)
 					const a = rand(0.25, 0.8) * (0.4 + 0.6 * Math.min(1, r * 2.2)) * 0.8
 					disc.add(r, th, gauss() * thick, size, starColor(r), Math.min(a, 1))
 				}
-				if (c === CH - 1) finish(disc, { jitter: 0, twinkle: calm ? 0 : 0.12 })
+				if (c === CH - 1) finish(disc, { twinkle: tw(0.12) })
 			})
 		}
 	}
@@ -642,7 +621,7 @@ function buildSteps(gl: WebGLRenderingContext, k: number, sets: StarSet[], calm:
 			p.add(r, th, y, rand(0.02, 0.05), Math.random() < 0.5 ? [1, 0.35, 0.7] : [1, 0.5, 0.8], rand(0.18, 0.4))
 			p.add(r, th, y, 0.007, [1, 0.85, 0.95], 0.8)
 		}
-		finish(p, { twinkle: calm ? 0 : 0.15, twSpeed: 0.5 })
+		finish(p, { twinkle: tw(0.15), twSpeed: 0.5 })
 	})
 
 	/* 6. young blue giants */
@@ -653,7 +632,7 @@ function buildSteps(gl: WebGLRenderingContext, k: number, sets: StarSet[], calm:
 			const [r, th] = clump()
 			p.add(r, th, gauss() * 0.012, rand(0.009, 0.02), mix([0.7, 0.85, 1], [1, 1, 1], Math.random() * 0.6), rand(0.35, 0.9))
 		}
-		finish(p, { twinkle: calm ? 0 : 0.3, twSpeed: 0.8 })
+		finish(p, { twinkle: tw(0.3), twSpeed: 0.8 })
 	})
 
 	/* 7. dense warm bulge + a subtle central bar */
@@ -664,14 +643,16 @@ function buildSteps(gl: WebGLRenderingContext, k: number, sets: StarSet[], calm:
 		for (let i = 0; i < n; i++) {
 			p.add(Math.abs(gauss()) * 0.085, Math.random() * Math.PI * 2, gauss() * 0.035, rand(0.004, 0.009), mix(WARM, CREAM, Math.random()), rand(0.1, 0.28))
 		}
+		const cs = Math.cos(0.5)
+		const sn = Math.sin(0.5)
 		for (let i = 0; i < bar; i++) {
 			const along = gauss() * 0.11
 			const across = gauss() * 0.035
-			const x = along * Math.cos(0.5) - across * Math.sin(0.5)
-			const z = along * Math.sin(0.5) + across * Math.cos(0.5)
+			const x = along * cs - across * sn
+			const z = along * sn + across * cs
 			p.add(Math.hypot(x, z), Math.atan2(z, x), gauss() * 0.02, rand(0.004, 0.008), mix(WARM, CREAM, 0.5), rand(0.08, 0.2))
 		}
-		finish(p, { twinkle: calm ? 0 : 0.1 })
+		finish(p, { twinkle: tw(0.1) })
 	})
 
 	/* 8. glow of the galactic core */
@@ -681,161 +662,46 @@ function buildSteps(gl: WebGLRenderingContext, k: number, sets: StarSet[], calm:
 		p.add(0, 0, 0, 0.34, [1, 0.72, 0.55], 0.05)
 		p.add(0, 0, 0, 0.16, [1, 0.8, 0.6], 0.1)
 		p.add(0, 0, 0, 0.06, [1, 0.92, 0.8], 0.22)
-		finish(p, { spin: 0, diff: 0, warp: 0, twinkle: 0, twSpeed: 0.18 })
+		finish(p, { spin: 0, diff: 0, warp: 0, twSpeed: 0.18 })
 	})
 
 	return steps
 }
 
-/* ------------------------------------------------------------------ */
-/*  Light post-processing: bloom + filmic tone-map + vignette          */
-/*  (skipped entirely on the ultra-light tier)                         */
-/* ------------------------------------------------------------------ */
-const QUAD_VERT = `
-attribute vec2 aPos;
-varying vec2 vUv;
-void main() {
-  vUv = aPos * 0.5 + 0.5;
-  gl_Position = vec4(aPos, 0.0, 1.0);
-}
-`
+const ATTRS = ["aR", "aTheta", "aY", "aSize", "aColor", "aAlpha", "aSeed"]
 
-/* bright-pass + 2x downsample (thresh < 0 = plain downsample) */
-const BRIGHT_FRAG = `
-precision mediump float;
-varying vec2 vUv;
-uniform sampler2D uTex;
-uniform vec2 uTexel;
-uniform float uThresh;
-uniform float uKnee;
-void main() {
-  vec3 c = texture2D(uTex, vUv + uTexel * vec2(-0.75, -0.75)).rgb
-         + texture2D(uTex, vUv + uTexel * vec2( 0.75, -0.75)).rgb
-         + texture2D(uTex, vUv + uTexel * vec2(-0.75,  0.75)).rgb
-         + texture2D(uTex, vUv + uTexel * vec2( 0.75,  0.75)).rgb;
-  c *= 0.25;
-  float l = max(c.r, max(c.g, c.b));
-  float k = uThresh < 0.0 ? 1.0 : smoothstep(uThresh, uThresh + uKnee, l);
-  gl_FragColor = vec4(c * k, 1.0);
-}
-`
-
-/* 5-tap blur using linear filtering (cheaper than the old 9-tap) */
-const BLUR_FRAG = `
-precision mediump float;
-varying vec2 vUv;
-uniform sampler2D uTex;
-uniform vec2 uDir;
-void main() {
-  vec3 c = texture2D(uTex, vUv).rgb * 0.2270270;
-  c += (texture2D(uTex, vUv + uDir * 1.3846).rgb + texture2D(uTex, vUv - uDir * 1.3846).rgb) * 0.3162162;
-  c += (texture2D(uTex, vUv + uDir * 3.2308).rgb + texture2D(uTex, vUv - uDir * 3.2308).rgb) * 0.0702703;
-  gl_FragColor = vec4(c, 1.0);
-}
-`
-
-const COMP_FRAG = `
-precision mediump float;
-varying vec2 vUv;
-uniform sampler2D uScene;
-uniform sampler2D uBloom1;
-uniform float uExpo;
-uniform float uBloomAmt;
-
-vec3 aces(vec3 x) {
-  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-}
-
-void main() {
-  vec2 d = vUv - 0.5;
-  vec3 c = texture2D(uScene, vUv).rgb + texture2D(uBloom1, vUv).rgb * uBloomAmt;
-  float l = dot(c, vec3(0.299, 0.587, 0.114));
-  c = mix(vec3(l), c, 1.3); // keep the colour rich
-  c = aces(c * uExpo);
-  c *= 1.0 - smoothstep(0.18, 0.55, dot(d, d)) * 0.5;
-  gl_FragColor = vec4(c, max(c.r, max(c.g, c.b)));
-}
-`
-
-type Target = { tex: WebGLTexture; fb: WebGLFramebuffer; w: number; h: number }
-
-function createTarget(gl: WebGLRenderingContext, w: number, h: number): Target | null {
-	const tex = gl.createTexture()
-	const fb = gl.createFramebuffer()
-	if (!tex || !fb) return null
-	gl.bindTexture(gl.TEXTURE_2D, tex)
-	gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-	gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
-	gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
-	const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
-	gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-	if (!ok) {
-		gl.deleteTexture(tex)
-		gl.deleteFramebuffer(fb)
-		return null
-	}
-	return { tex, fb, w, h }
-}
-
-function destroyTarget(gl: WebGLRenderingContext, t: Target | null) {
-	if (!t) return
-	gl.deleteTexture(t.tex)
-	gl.deleteFramebuffer(t.fb)
-}
-
-function makeProgram(gl: WebGLRenderingContext, vsSrc: string, fsSrc: string, attrs: string[]): WebGLProgram | null {
-	if (gl.isContextLost()) {
-		console.warn("[Galaxy] WebGL context is lost, skipping shader compile")
-		return null
-	}
-	const sh = (type: number, src: string) => {
+function makeProgram(gl: WebGLRenderingContext): WebGLProgram | null {
+	if (gl.isContextLost()) return null
+	const compile = (type: number, src: string) => {
 		const s = gl.createShader(type)
 		if (!s) return null
 		gl.shaderSource(s, src)
 		gl.compileShader(s)
 		if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-			console.error(gl.isContextLost() ? "[Galaxy] context lost during shader compile" : gl.getShaderInfoLog(s))
+			console.error(gl.getShaderInfoLog(s))
 			gl.deleteShader(s)
 			return null
 		}
 		return s
 	}
-	const vs = sh(gl.VERTEX_SHADER, vsSrc)
-	const fs = sh(gl.FRAGMENT_SHADER, fsSrc)
-	if (!vs || !fs) {
-		if (vs) gl.deleteShader(vs)
-		if (fs) gl.deleteShader(fs)
-		return null
+	const vs = compile(gl.VERTEX_SHADER, VERT)
+	const fs = compile(gl.FRAGMENT_SHADER, FRAG)
+	const prog = vs && fs ? gl.createProgram() : null
+	if (prog && vs && fs) {
+		gl.attachShader(prog, vs)
+		gl.attachShader(prog, fs)
+		ATTRS.forEach((n, i) => gl.bindAttribLocation(prog, i, n))
+		gl.linkProgram(prog)
 	}
-	const prog = gl.createProgram()
-	if (!prog) {
-		gl.deleteShader(vs)
-		gl.deleteShader(fs)
-		return null
-	}
-	gl.attachShader(prog, vs)
-	gl.attachShader(prog, fs)
-	attrs.forEach((n, i) => gl.bindAttribLocation(prog, i, n))
-	gl.linkProgram(prog)
-	gl.deleteShader(vs)
-	gl.deleteShader(fs)
-	if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-		console.error(gl.isContextLost() ? "[Galaxy] context lost during program link" : gl.getProgramInfoLog(prog))
+	if (vs) gl.deleteShader(vs)
+	if (fs) gl.deleteShader(fs)
+	if (prog && !gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+		console.error(gl.getProgramInfoLog(prog))
 		gl.deleteProgram(prog)
 		return null
 	}
 	return prog
 }
-
-/* ---- PERF SWITCHES ---- */
-const POST = false // bloom/tone-map pass: the heaviest GPU cost. Set true only on strong GPUs.
-const FRAME_MS = 30 // cap the galaxy at ~33fps: half the GPU work, scrolling/cards still run at full speed
-
-type Shooter = { x: number; y: number; vx: number; vy: number; life: number; max: number }
 
 const FILL = { position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" } as const
 const GL_STYLE = { ...FILL, zIndex: 1 }
@@ -867,20 +733,21 @@ function Galaxy({
 		canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none"
 		host.appendChild(canvas)
 
-		const bail = (gl?: WebGLRenderingContext | null) => {
-			gl?.getExtension("WEBGL_lose_context")?.loseContext()
+		const bail = (g?: WebGLRenderingContext | null) => {
+			g?.getExtension("WEBGL_lose_context")?.loseContext()
 			canvas.remove()
 		}
 
 		/* ---- device tier ---- */
 		const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } }
-		const lite = innerWidth < 700
+		const small = innerWidth < 700
 		const cores = nav.hardwareConcurrency || 4
 		const mem = nav.deviceMemory || 4
-		const ultra = !!nav.connection?.saveData || mem <= 2 || (lite && (cores <= 4 || mem <= 3))
-		const weak = ultra || lite || cores <= 4 || mem <= 4
-		const density = ultra ? 0.08 : weak ? 0.15 : 0.35
-		const baseDpr = ultra ? 0.7 : weak ? 0.85 : Math.min(devicePixelRatio || 1, 1)
+		const ultra = !!nav.connection?.saveData || mem <= 2 || (small && (cores <= 4 || mem <= 3))
+		const weak = ultra || small || cores <= 4 || mem <= 4
+		const density = ultra ? 0.1 : weak ? 0.2 : 0.5
+		const baseDpr = ultra ? 0.75 : weak ? 1 : Math.min(devicePixelRatio || 1, 1.75)
+		const FRAME_MS = weak ? 30 : 15
 		let q = 1 // dynamic resolution multiplier: only ever goes down
 
 		const gl = canvas.getContext("webgl", {
@@ -898,48 +765,22 @@ function Galaxy({
 			return
 		}
 
-		/* ---- programs ---- */
-		const starProg = makeProgram(gl, VERT, FRAG, ["aR", "aTheta", "aY", "aSize", "aColor", "aAlpha", "aSeed"])
-		if (!starProg) {
+		const prog = makeProgram(gl)
+		if (!prog) {
 			bail(gl)
 			return
 		}
-		const brightProg = ultra || !POST ? null : makeProgram(gl, QUAD_VERT, BRIGHT_FRAG, ["aPos"])
-		const blurProg = ultra || !POST ? null : makeProgram(gl, QUAD_VERT, BLUR_FRAG, ["aPos"])
-		const compProg = ultra || !POST ? null : makeProgram(gl, QUAD_VERT, COMP_FRAG, ["aPos"])
-		const hasPost = !!(brightProg && blurProg && compProg)
+		gl.useProgram(prog)
 
-		const uloc = (p: WebGLProgram | null, names: string[]) => {
-			const o: Record<string, WebGLUniformLocation | null> = {}
-			if (p) names.forEach((n) => (o[n] = gl.getUniformLocation(p, n)))
-			return o
-		}
-
-		gl.useProgram(starProg)
 		const U = {} as Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>
-		UNIFORMS.forEach((n) => (U[n] = gl.getUniformLocation(starProg, n)))
+		UNIFORMS.forEach((n) => (U[n] = gl.getUniformLocation(prog, n)))
 		const maxPt = (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | null)?.[1] || 64
-		// small sprite cap = the biggest overdraw saver
-		gl.uniform1f(U.uMaxPt, Math.min(maxPt, weak ? 12 : 16))
+		gl.uniform1f(U.uMaxPt, Math.min(maxPt, weak ? 12 : 20))
 
-		const BU = uloc(brightProg, ["uTex", "uTexel", "uThresh", "uKnee"])
-		const LU = uloc(blurProg, ["uTex", "uDir"])
-		const CU = uloc(compProg, ["uScene", "uBloom1", "uExpo", "uBloomAmt"])
-
-		const quad = gl.createBuffer()
-		if (!quad) {
-			bail(gl)
-			return
-		}
-		gl.bindBuffer(gl.ARRAY_BUFFER, quad)
-		gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
-
-		const setAttribs = (n: number) => {
-			for (let i = 0; i < 7; i++) (i < n ? gl.enableVertexAttribArray : gl.disableVertexAttribArray).call(gl, i)
-		}
-
+		for (let i = 0; i < ATTRS.length; i++) gl.enableVertexAttribArray(i)
 		gl.disable(gl.DEPTH_TEST)
 		gl.clearColor(0, 0, 0, 0)
+		gl.enable(gl.BLEND)
 		gl.blendFunc(gl.ONE, gl.ONE) // every set is additive: set once
 
 		/* ---- particles are generated in small slices across frames ---- */
@@ -948,52 +789,26 @@ function Galaxy({
 		let stepIdx = 0
 		let building = true
 
-		/* ---- render targets for the bloom chain (8-bit, quarter/eighth res) ---- */
-		let scene: Target | null = null
-		let halfA: Target | null = null
-		let halfB: Target | null = null
-		let quarterA: Target | null = null
-		let quarterB: Target | null = null
-		let usePost = false
-
-		const freeTargets = () => [scene, halfA, halfB, quarterA, quarterB].forEach((t) => destroyTarget(gl, t))
-
-		const buildTargets = () => {
-			freeTargets()
-			scene = halfA = halfB = quarterA = quarterB = null
-			if (!hasPost) {
-				usePost = false // ultra tier: render straight to the screen
-				return
-			}
-			const W = canvas.width
-			const H = canvas.height
-			scene = createTarget(gl, W, H)
-			halfA = createTarget(gl, Math.max(1, W >> 1), Math.max(1, H >> 1))
-			halfB = createTarget(gl, Math.max(1, W >> 1), Math.max(1, H >> 1))
-			quarterA = createTarget(gl, Math.max(1, W >> 2), Math.max(1, H >> 2))
-			quarterB = createTarget(gl, Math.max(1, W >> 2), Math.max(1, H >> 2))
-			usePost = !!(scene && halfA && halfB && quarterA && quarterB)
-		}
-
 		/* ---- sizing ---- */
+		const fov = Math.PI / 4
 		let w = 0
 		let h = 0
-		let dpr = 1
+		let dpr = 0
 		const resize = () => {
 			const nw = canvas.clientWidth
 			const nh = canvas.clientHeight
 			const nd = baseDpr * q
-			if (nw === w && nh === h && nd === dpr) return
+			if (!nw || !nh || (nw === w && nh === h && nd === dpr)) return
 			w = nw
 			h = nh
 			dpr = nd
 			canvas.width = Math.max(1, Math.floor(w * dpr))
 			canvas.height = Math.max(1, Math.floor(h * dpr))
-			// 2D overlay stays at 1x CSS pixels: it only draws thin lines
-			ring.width = Math.max(1, Math.floor(w))
-			ring.height = Math.max(1, Math.floor(h))
+			// the 2D overlay stays at 1x CSS pixels: it only draws thin lines
+			ring.width = Math.floor(w)
+			ring.height = Math.floor(h)
 			gl.viewport(0, 0, canvas.width, canvas.height)
-			buildTargets()
+			gl.uniform1f(U.uPx, canvas.height / (2 * Math.tan(fov / 2)))
 		}
 		resize()
 		let resizeTimer = 0
@@ -1051,18 +866,13 @@ function Galaxy({
 		)
 		io.observe(canvas)
 
-		/* ---- shooting stars (2D overlay) ---- */
-		const shooters: Shooter[] = []
-		let nextShoot = 6
-		let ringDirty = false
-
 		/* ---- animation loop ---- */
 		const STRIDE = 36
 		let t = 0
 		let spinAcc = 0
 		let glow = 0
 		let slow = 0
-		const fov = Math.PI / 4
+		let ringDirty = false
 
 		const pump = (budget: number) => {
 			const t0 = performance.now()
@@ -1094,20 +904,6 @@ function Galaxy({
 			gl.drawArrays(gl.POINTS, 0, s.count)
 		}
 
-		const bindTex = (unit: number, tex: WebGLTexture) => {
-			gl.activeTexture(gl.TEXTURE0 + unit)
-			gl.bindTexture(gl.TEXTURE_2D, tex)
-		}
-		const toTarget = (tg: Target | null, W: number, H: number) => {
-			gl.bindFramebuffer(gl.FRAMEBUFFER, tg ? tg.fb : null)
-			gl.viewport(0, 0, W, H)
-		}
-		const drawQuad = () => {
-			gl.bindBuffer(gl.ARRAY_BUFFER, quad)
-			gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
-			gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-		}
-
 		const frame = (now: number) => {
 			raf = 0
 			if (lost) return
@@ -1124,13 +920,17 @@ function Galaxy({
 			raf = requestAnimationFrame(frame)
 
 			const ms = now - last
-			if (ms < FRAME_MS) return // steady ~33fps cap on every device = no judder, half the GPU load
+			if (ms < FRAME_MS) return
+			if (!w) {
+				resize()
+				if (!w) return
+			}
 
 			// slow frames in a row -> render fewer pixels (auto-adaptive resolution)
 			if (ms < 120) {
-				slow = ms > (weak ? 40 : 22) ? slow + 1 : 0
-				if (slow >= (weak ? 8 : 12) && q > 0.75) {
-					q = Math.max(0.75, q - 0.1)
+				slow = ms > (weak ? 40 : 24) ? slow + 1 : 0
+				if (slow >= 8 && q > 0.6) {
+					q = Math.max(0.6, q - 0.1)
 					slow = 0
 					resize()
 				}
@@ -1158,130 +958,30 @@ function Galaxy({
 			my += (myT - my) * Math.min(1, dt * 2.5)
 
 			/* camera */
-			const aspect = w / h
 			const dist = ((1 / (2 * Math.tan(fov / 2))) * h) / (0.42 * Math.min(w, h)) * (1 - p * 0.07) * (1 - intro * 0.3)
 			const pitch = 0.62 + 0.14 * p + my * 0.06 + intro * 0.5
 			const yaw = Math.sin(t * 0.07) * 0.16 + mx * 0.14 + intro * 0.5
 			const roll = -0.3 + Math.sin(t * 0.05) * 0.02
 
 			const view = mul(trans(0, 0, -dist), mul(rotZ(roll), mul(rotX(pitch), rotY(yaw))))
-			const mvp = mul(persp(fov, aspect, 0.05, 50), view)
+			const mvp = mul(persp(fov, w / h, 0.05, 50), view)
 
 			const hi = hitRef.current
 			hi.mvp = mvp
 			hi.w = w
 			hi.h = h
 
-			/* ---------- pass 1: the stars ---------- */
-			const sc = scene as Target | null
-			if (usePost && sc) toTarget(sc, sc.w, sc.h)
-			else toTarget(null, canvas.width, canvas.height)
-			gl.useProgram(starProg)
-			setAttribs(7)
-			gl.enable(gl.BLEND)
+			/* ---------- stars ---------- */
 			gl.clear(gl.COLOR_BUFFER_BIT)
 			gl.uniformMatrix4fv(U.uMVP, false, mvp)
 			gl.uniform1f(U.uTime, t)
 			gl.uniform1f(U.uReveal, reveal)
-			gl.uniform1f(U.uPx, canvas.height / (2 * Math.tan(fov / 2)))
 			for (const s of sets) drawSet(s, boost)
 
-			/* ---------- bloom + grade ---------- */
-			const hA = halfA as Target | null
-			const hB = halfB as Target | null
-			const qA = quarterA as Target | null
-			const qB = quarterB as Target | null
-			if (usePost && sc && hA && hB && qA && qB && brightProg && blurProg && compProg) {
-				gl.disable(gl.BLEND)
-				setAttribs(1)
-
-				const bright = (src: Target, dst: Target, thresh: number, knee: number) => {
-					toTarget(dst, dst.w, dst.h)
-					gl.useProgram(brightProg)
-					bindTex(0, src.tex)
-					gl.uniform1i(BU.uTex, 0)
-					gl.uniform2f(BU.uTexel, 1 / src.w, 1 / src.h)
-					gl.uniform1f(BU.uThresh, thresh)
-					gl.uniform1f(BU.uKnee, knee)
-					drawQuad()
-				}
-				const blur = (src: Target, dst: Target, dx: number, dy: number) => {
-					toTarget(dst, dst.w, dst.h)
-					gl.useProgram(blurProg)
-					bindTex(0, src.tex)
-					gl.uniform1i(LU.uTex, 0)
-					gl.uniform2f(LU.uDir, dx, dy)
-					drawQuad()
-				}
-
-				// bright pass -> half res -> quarter res, then one separable blur at quarter res
-				bright(sc, hA, 0.75, 0.6)
-				bright(hA, qA, -1, 1)
-				blur(qA, qB, 1.8 / qA.w, 0)
-				blur(qB, qA, 0, 1.8 / qA.h)
-
-				// final grade -> screen
-				toTarget(null, canvas.width, canvas.height)
-				gl.useProgram(compProg)
-				bindTex(0, sc.tex)
-				bindTex(1, qA.tex)
-				gl.uniform1i(CU.uScene, 0)
-				gl.uniform1i(CU.uBloom1, 1)
-				gl.uniform1f(CU.uBloomAmt, 0.5 + boost * 0.5)
-				gl.uniform1f(CU.uExpo, 0.95)
-				drawQuad()
-				gl.activeTexture(gl.TEXTURE0)
-			}
-
-			/* shooting stars spawn */
-			if (false) {
-				nextShoot -= dt
-				if (nextShoot <= 0) {
-					const ang = rand(0.25, 0.6)
-					const sp = rand(900, 1500)
-					const dir = Math.random() < 0.5 ? 1 : -1
-					shooters.push({
-						x: rand(w * 0.1, w * 0.9),
-						y: rand(h * 0.04, h * 0.45),
-						vx: Math.cos(ang) * sp * dir,
-						vy: Math.sin(ang) * sp,
-						life: 0,
-						max: rand(0.6, 1.0),
-					})
-					nextShoot = rand(3.5, 8)
-				}
-			}
-
-			/* 2D overlay: drop-zone ring + ripple + shooting stars (no shadowBlur anywhere).
-			   Only touched when there is something to draw (or to erase). */
+			/* ---------- 2D overlay: drop-zone ring + ripple (only touched when needed) ---------- */
 			const wantPoly = glow > 0.02 || flash > 0.01
-			const anyOverlay = shooters.length > 0 || wantPoly
-			if (anyOverlay || ringDirty) {
+			if (wantPoly || ringDirty) {
 				rctx.clearRect(0, 0, w, h)
-
-				for (let i = shooters.length - 1; i >= 0; i--) {
-					const s = shooters[i]
-					s.life += dt
-					s.x += s.vx * dt
-					s.y += s.vy * dt
-					const k = s.life / s.max
-					if (k >= 1) {
-						shooters.splice(i, 1)
-						continue
-					}
-					const a = Math.sin(k * Math.PI)
-					const g = rctx.createLinearGradient(s.x - s.vx * 0.14, s.y - s.vy * 0.14, s.x, s.y)
-					g.addColorStop(0, "rgba(160,200,255,0)")
-					g.addColorStop(1, `rgba(235,245,255,${(0.9 * a).toFixed(3)})`)
-					rctx.strokeStyle = g
-					rctx.lineWidth = 1.6
-					rctx.lineCap = "round"
-					rctx.beginPath()
-					rctx.moveTo(s.x - s.vx * 0.14, s.y - s.vy * 0.14)
-					rctx.lineTo(s.x, s.y)
-					rctx.stroke()
-				}
-
 				if (wantPoly) {
 					const poly = galaxyPoly(mvp, w, h)
 
@@ -1312,7 +1012,7 @@ function Galaxy({
 					}
 				}
 			}
-			ringDirty = anyOverlay
+			ringDirty = wantPoly
 		}
 		start()
 
@@ -1326,14 +1026,8 @@ function Galaxy({
 			removeEventListener("resize", onResize)
 			removeEventListener("pointermove", onMouse)
 			sets.forEach((s) => gl.deleteBuffer(s.buf))
-			freeTargets()
-			gl.deleteBuffer(quad)
-			gl.deleteProgram(starProg)
-			if (brightProg) gl.deleteProgram(brightProg)
-			if (blurProg) gl.deleteProgram(blurProg)
-			if (compProg) gl.deleteProgram(compProg)
-			gl.getExtension("WEBGL_lose_context")?.loseContext()
-			canvas.remove()
+			gl.deleteProgram(prog)
+			bail(gl)
 		}
 	}, [progressRef, hotRef, flashRef, hitRef])
 
@@ -1353,36 +1047,35 @@ const GalaxyLayer = memo(Galaxy)
 /*                                                                     */
 /*  PERF: card positions, scroll progress and drag offsets live in     */
 /*  refs and are written straight to the DOM (transform / opacity).    */
-/*  React state is only used for things that really change the markup  */
-/*  (hint text, mute icon, compact layout), so scrolling and dragging  */
-/*  never re-render the whole component every frame.                   */
+/*  React state only holds things that change the markup (hint text,  */
+/*  mute icon, compact layout), so scrolling and dragging never        */
+/*  re-render the whole component every frame.                         */
 /* ------------------------------------------------------------------ */
-// one light, cheap shadow for every device (no inset layer, small blur)
 const SHADOW_IDLE = "0 0 10px rgba(37,99,235,0.5)"
 const SHADOW_DRAG = "0 0 18px rgba(59,130,246,0.9)"
-// no transform transition: transform is rewritten on every scroll tick, a transition would make every card chase it
-const CARD_TRANSITION = "none"
 
 const CSS = `
 .st-sec{position:relative;height:320vh;height:320svh;background:#000;overflow-x:clip}
 .st-stage{position:sticky;top:0;width:100%;height:100vh;height:100svh;overflow:hidden;contain:layout paint;
-  -webkit-tap-highlight-color:transparent;
-
-
-
-
-
-
-  radial-gradient(ellipse 55% 40% at 78% 74%,rgba(20,70,200,.2),transparent 70%),
-  radial-gradient(ellipse at center,#050b24 0%,#02040f 55%,#000 100%)}
+  background:#000;-webkit-tap-highlight-color:transparent}
 .st-card{position:absolute;left:50%;top:50%;translate:-50% -50%;opacity:0;pointer-events:none;cursor:grab;touch-action:none;
   user-select:none;-webkit-user-select:none;border-radius:18px;background:rgba(4,10,32,.9);
   border:1px solid rgba(59,130,246,.75);color:#e6efff;will-change:transform,opacity;box-sizing:border-box;
-  backface-visibility:hidden}
+  backface-visibility:hidden;contain:layout style}
 .st-btn{position:absolute;z-index:60;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;
   cursor:pointer;color:#93b4ff;background:rgba(4,10,32,.85);border:1px solid rgba(59,130,246,.6);padding:0}
 .st-btn:focus-visible{outline:2px solid #93b4ff;outline-offset:2px}
-@media (prefers-reduced-motion:reduce){.st-card{transition:none!important}}
+.st-head{position:absolute;top:calc(4% + env(safe-area-inset-top,0px));left:0;right:0;z-index:3;pointer-events:none;
+  display:flex;flex-direction:column;align-items:center;text-align:center;padding:0 60px}
+.st-star{width:26px;height:26px;fill:#bcd6ff;filter:drop-shadow(0 0 8px rgba(96,165,250,.95)) drop-shadow(0 0 20px rgba(59,130,246,.6));margin-bottom:10px}
+.st-title{margin:0;font-size:clamp(26px,6.4vw,56px);line-height:1.1;font-weight:800;letter-spacing:-.01em;color:#fff}
+.st-title span{background:linear-gradient(90deg,#8ec5ff,#60a5fa 45%,#a78bfa);-webkit-background-clip:text;background-clip:text;
+  -webkit-text-fill-color:transparent;color:transparent}
+.st-intro{display:flex;flex-direction:column;align-items:center;will-change:opacity}
+.st-sub{margin:12px 0 0;max-width:520px;font-size:clamp(13px,3.4vw,16px);line-height:1.55;color:#9db4e4}
+.st-chev{width:22px;height:22px;margin-top:10px;stroke:#7cb2ff;animation:st-bob 1.8s ease-in-out infinite}
+@keyframes st-bob{0%,100%{transform:translateY(0);opacity:.55}50%{transform:translateY(7px);opacity:1}}
+@media (prefers-reduced-motion:reduce){.st-chev{animation:none}}
 `
 
 type DragState = { id: number; sx: number; sy: number; ox: number; oy: number; cx: number; cy: number }
@@ -1390,7 +1083,7 @@ type DragState = { id: number; sx: number; sy: number; ox: number; oy: number; c
 export default function Testimonials() {
 	const sectionRef = useRef<HTMLElement>(null)
 	const stageRef = useRef<HTMLDivElement>(null)
-	const headingRef = useRef<HTMLDivElement>(null)
+	const introRef = useRef<HTMLDivElement>(null)
 	const cardEls = useRef<(HTMLDivElement | null)[]>([])
 	const lastTransform = useRef<string[]>([])
 	const lastMeta = useRef<string[]>([])
@@ -1402,7 +1095,6 @@ export default function Testimonials() {
 
 	const sizeRef = useRef({ w: 1200, h: 800 })
 	const mobileRef = useRef(false)
-	const compactRef = useRef(false)
 	const offsetsRef = useRef<Record<number, { x: number; y: number }>>({})
 	const dismissedRef = useRef<Set<number>>(new Set())
 	const draggingRef = useRef<number | null>(null)
@@ -1411,11 +1103,10 @@ export default function Testimonials() {
 
 	const [near, setNear] = useState(false)
 	const [compact, setCompact] = useState(false) // phones + short landscape screens
-	const [early, setEarly] = useState(true) // p < 0.08 -> "scroll down" hint
+	const [early, setEarly] = useState(true) // p < 0.08 -> intro still visible
 	const [dismissedCount, setDismissedCount] = useState(0)
 	const [hot, setHot] = useState(false)
 	const [muted, setMuted] = useState(false)
-
 	const [sound] = useState(createGalaxySound)
 
 	const cardW = compact ? 220 : 290
@@ -1438,7 +1129,7 @@ export default function Testimonials() {
 		const hi = hitRef.current
 		if (hi.mvp) return pointInPoly(cx, cy, galaxyPoly(hi.mvp, hi.w, hi.h))
 		const { w, h } = sizeRef.current
-		return Math.hypot(cx - w / 2, cy - h / 2) < Math.min(w, h) * 0.34 * 0.9
+		return Math.hypot(cx - w / 2, cy - h / 2) < Math.min(w, h) * 0.3
 	}, [])
 
 	/** write one card's position / look straight to the DOM.
@@ -1482,6 +1173,8 @@ export default function Testimonials() {
 
 	/* ---- only create the galaxy (WebGL context + particles) when the section is about to scroll into view ---- */
 	useEffect(() => {
+		const el = sectionRef.current
+		if (!el) return
 		const io = new IntersectionObserver(
 			([e]) => {
 				if (e.isIntersecting) {
@@ -1491,7 +1184,7 @@ export default function Testimonials() {
 			},
 			{ rootMargin: "600px 0px" }
 		)
-		io.observe(sectionRef.current!)
+		io.observe(el)
 		return () => io.disconnect()
 	}, [])
 
@@ -1518,16 +1211,14 @@ export default function Testimonials() {
 
 	/* ---- stage size (runs before the scroll effect so progress uses the real stage height) ---- */
 	useEffect(() => {
-		const el = stageRef.current!
+		const el = stageRef.current
+		if (!el) return
 		const measure = () => {
 			const w = el.clientWidth
 			const h = el.clientHeight
 			sizeRef.current = { w, h }
-			const m = w < 700
-			mobileRef.current = m
-			const c = m || h < 520
-			compactRef.current = c
-			setCompact(c) // no-op unless it flips
+			mobileRef.current = w < 700
+			setCompact(w < 700 || h < 520) // no-op unless it flips
 			applyAll()
 		}
 		measure()
@@ -1540,13 +1231,13 @@ export default function Testimonials() {
 	useEffect(() => {
 		let raf = 0
 		const update = () => {
-  raf = 0;
-  const el = sectionRef.current;
-  if (!el) return;                       // <- the guard
+			raf = 0
+			const el = sectionRef.current
+			if (!el) return
 
-  const rect = el.getBoundingClientRect();
-  const total = rect.height - (sizeRef.current.h || innerHeight);
-  const v = total > 0 ? clamp(-rect.top / total) : 0;
+			const rect = el.getBoundingClientRect()
+			const total = rect.height - (sizeRef.current.h || innerHeight)
+			const v = total > 0 ? clamp(-rect.top / total) : 0
 			const prev = progressRef.current
 			progressRef.current = v
 			if (Math.abs(v - prev) <= 0.0005 && v !== 0 && v !== 1) return
@@ -1560,7 +1251,8 @@ export default function Testimonials() {
 				setDismissedCount(0)
 			}
 
-			if (headingRef.current) headingRef.current.style.opacity = clamp(0.35 + v * 2).toFixed(2)
+			// subtext + chevron fade out as the cards spill out
+			if (introRef.current) introRef.current.style.opacity = clamp(1 - v * 7).toFixed(2)
 			applyAll()
 		}
 		const onScroll = () => {
@@ -1637,13 +1329,20 @@ export default function Testimonials() {
 	}
 
 	/* ---- render ---- */
-	
+	const hint = early
+		? ""
+		: dismissedCount > 0
+		? `${dismissedCount} review${dismissedCount > 1 ? "s" : ""} swallowed – scroll back to the top to bring them back`
+		: hot
+		? "Release to feed it to the galaxy"
+		: "Drag a review into the galaxy to dismiss it • Scroll up to send them all back"
+
 	return (
-	<section ref={sectionRef} className="st-sec" aria-label="Client testimonials">
-		<style>{CSS}</style>
-		<div ref={stageRef} className="st-stage">
-			<SpaceBackdrop lite={compact} />
-			{near && <GalaxyLayer progressRef={progressRef} hotRef={hotRef} flashRef={flashRef} hitRef={hitRef} />}
+		<section ref={sectionRef} className="st-sec" aria-label="Client testimonials">
+			<style>{CSS}</style>
+			<div ref={stageRef} className="st-stage">
+				<SpaceBackdrop lite={compact} />
+				{near && <GalaxyLayer progressRef={progressRef} hotRef={hotRef} flashRef={flashRef} hitRef={hitRef} />}
 
 				{/* sound on / off (44px tap target, respects notches) */}
 				<button
@@ -1673,36 +1372,20 @@ export default function Testimonials() {
 					</svg>
 				</button>
 
-				{/* heading (opacity is driven from the scroll handler) */}
-				<div
-					ref={headingRef}
-					style={{
-						position: "absolute",
-						top: compact ? "calc(3% + env(safe-area-inset-top, 0px))" : "7%",
-						left: 0,
-						right: 0,
-						textAlign: "center",
-						zIndex: 3,
-						pointerEvents: "none",
-						opacity: 0.35,
-						padding: "0 56px",
-						willChange: "opacity",
-					}}
-				>
-					<p style={{ margin: 0, letterSpacing: "0.3em", fontSize: 12, color: "#60a5fa", textTransform: "uppercase" }}>
-						Testimonials
-					</p>
-					<h2
-						style={{
-							margin: "6px 0 0",
-							fontSize: "clamp(22px, 6.2vw, 44px)",
-							lineHeight: 1.15,
-							fontWeight: 800,
-							color: "#fff",
-						}}
-					>
-						What Our Clients Say
+				{/* heading: glowing star, gradient title, subtext, bobbing chevron */}
+				<div className="st-head">
+					<svg className="st-star" viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M12 0c.6 6.4 5.6 11.4 12 12-6.4.6-11.4 5.6-12 12-.6-6.4-5.6-11.4-12-12C6.4 11.4 11.4 6.4 12 0z" />
+					</svg>
+					<h2 className="st-title">
+						What Our <span>Clients Say</span>
 					</h2>
+					<div ref={introRef} className="st-intro">
+						<p className="st-sub">Real words from the businesses we’ve built websites and growth for.</p>
+						<svg className="st-chev" viewBox="0 0 24 24" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+							<path d="m6 9 6 6 6-6" />
+						</svg>
+					</div>
 				</div>
 
 				{/* review cards: transform / opacity / shadow / z-index / cursor are written imperatively by
@@ -1721,10 +1404,8 @@ export default function Testimonials() {
 						style={{
 							width: `min(${cardW}px, ${compact ? 66 : 90}vw)`,
 							transform: "scale(0.15)",
-							transition: CARD_TRANSITION,
 							zIndex: 10,
 							padding: compact ? 12 : 18,
-							boxShadow: "none",
 						}}
 					>
 						<div style={{ color: "#fbbf24", fontSize: compact ? 13 : 15, letterSpacing: 2, marginBottom: compact ? 6 : 8, lineHeight: 1 }}>
@@ -1788,13 +1469,7 @@ export default function Testimonials() {
 						padding: "0 20px",
 					}}
 				>
-					{early
-						? "↓ Scroll down to release the reviews from the galaxy"
-						: dismissedCount > 0
-						? `${dismissedCount} review${dismissedCount > 1 ? "s" : ""} swallowed – scroll back to the top to bring them back`
-						: hot
-						? "Release to feed it to the galaxy"
-						: "Drag a review into the galaxy to dismiss it • Scroll up to send them all back"}
+					{hint}
 				</div>
 			</div>
 		</section>

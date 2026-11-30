@@ -61,44 +61,44 @@ type PageGuide = { intro: string; sections: Guide[] };
 type Stop = { el: HTMLElement; title: string; text: string; cta?: boolean; id?: string };
 
 const FALLBACK_INTRO =
-  "Hi, I'm your ShivayTech guide. Scroll and I'll point out what matters, or click me anytime to chat.";
+  "Scroll on, human. I'll point out the good stuff, or just click me to chat 😎";
 
 const FOOTER_GUIDE: Guide = {
   selector: "footer",
   title: "Let's talk",
-  text: "Subscribe, browse our services or reach us directly. We reply fast.",
+  text: "Subscribe, browse our services or ping us directly. We reply fast 🚀",
 };
 
 // Change the selectors to match your real section ids/classes. Selectors that
 // match nothing are skipped automatically.
 const GUIDES: Record<string, PageGuide> = {
   "/": {
-    intro: "Hey! I'm your ShivayTech guide. Scroll down and I'll walk you through what we do, or click me to chat.",
+    intro: "Hey human 👋 I'm your ShivayTech guide. Scroll down and I'll show you what we do, or click me to chat.",
     sections: [
-      { selector: "#hero", title: "Welcome to ShivayTech", text: "We build fast, SEO-ready websites and run the ads that turn visitors into customers." },
-      { selector: "#services", title: "What we do", text: "Seven services under one roof: web development, redesign, maintenance, SEO, Google Ads, Meta Ads and Google Business Profile." },
-      { selector: "#why-us", title: "Why ShivayTech", text: "Six reasons teams choose us. Open each one to see how we do it and the proof." },
-      { selector: "#how-we-work", title: "How we work", text: "A clear mission-control process from first call to launch day, so you always know what's next." },
-      { selector: "#cta", title: "Start your project", text: "Pick your flag, add your name and plant it on our planet. That's how a project with us begins." },
+      { selector: "#hero", title: "Welcome to ShivayTech", text: "We build fast, SEO-ready websites and run the ads that turn lurkers into customers 🚀" },
+      { selector: "#services", title: "What we do", text: "Seven services, one roof: web dev, redesign, maintenance, SEO, Google Ads, Meta Ads and Google Business Profile. Pick your poison 😏" },
+      { selector: "#why-us", title: "Why ShivayTech", text: "Six reasons teams pick us. Poke each one open, the proof is inside 👀" },
+      { selector: "#how-we-work", title: "How we work", text: "No chaos here. A mission-control process from first call to launch day, so you always know what's next 🛰️" },
+      { selector: "#cta", title: "Start your project", text: "Pick your flag, add your name and plant it on our planet 🚩 That's how projects start. Go on, human." },
     ],
   },
   "/about": {
-    intro: "This is where you meet the people behind ShivayTech.",
+    intro: "Meet the humans behind ShivayTech. Don't worry, they're friendly 🙂",
     sections: [
-      { selector: "#our-story", title: "Our story", text: "The journey behind ShivayTech and why we build the way we do." },
-      { selector: "#how-we-work", title: "How we work", text: "A clear process from first call to launch day, so you always know what's next." },
+      { selector: "#our-story", title: "Our story", text: "The story behind ShivayTech and why we build the way we do 📖" },
+      { selector: "#how-we-work", title: "How we work", text: "From first call to launch day, no surprises. Promise 🤝" },
     ],
   },
   "/work": {
-    intro: "Here's the proof. Real projects built by ShivayTech.",
+    intro: "Proof time. Real projects built by ShivayTech 😎",
     sections: [
-      { selector: "#work-hero", title: "Our work", text: "Work that ranks, loads fast and converts." },
+      { selector: "#work-hero", title: "Our work", text: "Work that ranks, loads fast and converts. Go on, take a look 👀" },
     ],
   },
   "/contact": {
-    intro: "Let's talk about your project. I'm all ears.",
+    intro: "Let's talk about your project. I'm all ears 👂",
     sections: [
-      { selector: "#contact-hero", title: "Say hello", text: "Tell us what you're building and we'll reply with a clear plan." },
+      { selector: "#contact-hero", title: "Say hello", text: "Tell us what you're building and we'll reply with a clear plan. Smash that send button, human 😏" },
     ],
   },
 };
@@ -546,22 +546,23 @@ export default function GuideBot() {
 
     const speak = (title: string, text: string, withTop = false, clip?: string) => {
       stopSpeech();
-      titleEl.textContent = title;
+      titleEl.textContent = title; // kept for screen readers; hidden visually by the CSS
       textEl.textContent = "";
       bubble.dataset.cta = withTop ? "top" : "";
       bubble.classList.add("is-open");
       typing = true;
+      const chars = Array.from(text); // emoji-safe typing (never cuts an emoji in half)
       let i = 0;
       twT = window.setInterval(() => {
         i += 2;
-        textEl.textContent = text.slice(0, i);
-        if (i >= text.length) {
+        textEl.textContent = chars.slice(0, i).join("");
+        if (i >= chars.length) {
           window.clearInterval(twT);
           typing = false;
           hideT = window.setTimeout(closeBubble, withTop ? 14000 : 4500 + text.length * (voiceOn ? 70 : 40));
         }
       }, 22);
-      if (voiceOn) say(`${title}. ${text}`, clip);
+      if (voiceOn) say(text, clip);
     };
 
     /* ── section tracking ── */
@@ -630,7 +631,7 @@ export default function GuideBot() {
             pendingEl = null;
             const n = pick();
             if (n) lastEl = n.el;
-            current = { el: document.body, title: "Thanks for scrolling!", text: "Want to head back to the top?", cta: true, id: "footer-top" };
+            current = { el: document.body, title: "Thanks for scrolling!", text: "Made it to the bottom, legend 🏁 Want a lift back to the top?", cta: true, id: "footer-top" };
             go(current.title, current.text, true, false, "footer-top");
           }, 400);
         }
@@ -693,7 +694,7 @@ export default function GuideBot() {
         current = first;
         const cfg = GUIDES[normalizePath(p)];
         if (!greeted) {
-          // first arrival: greet the visitor politely (and recognise a returning one)
+          // first arrival: greet the visitor (and recognise a returning one)
           greeted = true;
           let returning = false;
           try {
@@ -703,12 +704,12 @@ export default function GuideBot() {
             /* storage blocked */
           }
           if (returning) {
-            go("Welcome back!", "It's great to see you again. I'm here if you need anything, just click me.", false, true, "welcome-back");
+            go("Welcome back!", "Back again? Knew you couldn't stay away 😏 I'm here if you need anything, just click me.", false, true, "welcome-back");
           } else {
             const g = timeGreeting();
             go(
               `${g}!`,
-              "Welcome to ShivayTech, we're glad you're here. I'm your guide. Scroll and I'll show you around, or click me to chat.",
+              "Well hello there, human 👋 Welcome to ShivayTech. Scroll down and I'll narrate the good stuff, or click me to chat.",
               false,
               true,
               `welcome-${slug(g)}`
@@ -793,7 +794,7 @@ export default function GuideBot() {
         const n = pick();
         lastEl = n ? n.el : null;
         current = n;
-        speak("Back at the top", "Scroll down and I'll guide you again.", false, "back-at-top");
+        speak("Back at the top", "Back at the top 🚀 Scroll down and I'll guide you again.", false, "back-at-top");
       };
       if (reduced) {
         window.scrollTo(0, 0);
@@ -848,7 +849,7 @@ export default function GuideBot() {
       } catch {
         /* storage blocked */
       }
-      go("Got a question?", "I can answer it right here. Click me to chat.", false, false, "nudge");
+      go("Got a question?", "Got a question? I can answer it right here. Click me, human 😏", false, false, "nudge");
     }, 35000);
 
     window.addEventListener("pointermove", onPointer, { passive: true });
@@ -1081,23 +1082,22 @@ const CSS = `
 .gb-hit:focus-visible{outline:2px solid #8fe8e6;outline-offset:4px}
 .gb-badge{position:absolute;top:6px;right:6px;z-index:2;min-width:22px;height:22px;padding:0 6px;border-radius:999px;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;background:#d63a4a;box-shadow:0 0 14px rgba(214,58,74,.7);pointer-events:none}
 
-.gb-bubble{position:absolute;width:290px;padding:14px 16px;border-radius:16px;background:rgba(7,10,16,.84);border:1px solid rgba(143,232,230,.35);box-shadow:0 0 0 1px rgba(40,120,255,.12),0 10px 40px rgba(0,0,0,.6),0 0 28px rgba(60,140,255,.18);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:#e8f1f5;opacity:0;transform:translateY(8px) scale(.96);pointer-events:none;transition:opacity .25s ease,transform .25s ease}
+.gb-bubble{position:absolute;width:340px;padding:22px 30px;border-radius:48px;background:linear-gradient(135deg,#020608 0%,#050c10 55%,#0f171b 100%);border:1px solid rgba(0,180,216,.8);box-shadow:0 10px 40px rgba(0,0,0,.6);color:#fff;font-family:ui-monospace,"IBM Plex Mono","JetBrains Mono","SF Mono",Menlo,Consolas,monospace;display:flex;flex-direction:column;align-items:center;opacity:0;transform:translateY(8px) scale(.96);pointer-events:none;transition:opacity .25s ease,transform .25s ease}
 .gb-bubble.is-open{opacity:1;transform:none;pointer-events:auto}
-.gb-bubble::after{content:"";position:absolute;width:10px;height:10px;background:inherit;border:1px solid rgba(143,232,230,.35);transform:rotate(45deg)}
+.gb-bubble::after{display:none}
 
 .gb-wrap[data-side="right"] .gb-bubble{right:calc(100% + 6px);bottom:22%;transform-origin:100% 80%}
-.gb-wrap[data-side="right"] .gb-bubble::after{right:-6px;bottom:22px;border-width:1px 1px 0 0}
 .gb-wrap[data-side="left"] .gb-bubble{left:calc(100% + 6px);bottom:22%;transform-origin:0 80%}
-.gb-wrap[data-side="left"] .gb-bubble::after{left:-6px;bottom:22px;border-width:0 0 1px 1px}
 
-.gb-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.gb-title{font-size:12px;font-weight:600;letter-spacing:.04em;color:#8fe8e6}
-.gb-actions{display:flex;gap:6px}
+.gb-text{order:1;margin:0;font-size:16px;line-height:1.55;color:#fff;text-align:center}
+.gb-title{display:none}
+.gb-top{order:3;display:flex;justify-content:center;margin-top:10px}
+.gb-actions{display:flex;gap:6px;opacity:.55;transition:opacity .2s}
+.gb-bubble:hover .gb-actions,.gb-bubble:focus-within .gb-actions{opacity:1}
 .gb-mini{all:unset;cursor:pointer;font-size:11px;line-height:1;color:#9fb4bd;padding:4px 8px;border-radius:999px;border:1px solid rgba(255,255,255,.14);transition:color .2s,border-color .2s}
-.gb-mini:hover,.gb-mini:focus-visible{color:#8fe8e6;border-color:rgba(143,232,230,.5)}
-.gb-text{margin:8px 0 0;font-size:14px;line-height:1.5;color:#dbe7ec}
-.gb-cta{display:none;margin-top:12px;cursor:pointer;font:inherit;font-size:13px;font-weight:600;color:#fff;padding:9px 16px;border-radius:999px;border:1px solid rgba(143,232,230,.55);background:linear-gradient(180deg,#2f86ff,#1456d6);box-shadow:0 0 18px rgba(47,134,255,.45);transition:transform .15s ease,box-shadow .2s ease}
-.gb-cta:hover,.gb-cta:focus-visible{transform:translateY(-1px);box-shadow:0 0 26px rgba(47,134,255,.7)}
+.gb-mini:hover,.gb-mini:focus-visible{color:#38d0ea;border-color:rgba(0,180,216,.6)}
+.gb-cta{order:2;display:none;margin-top:12px;cursor:pointer;font:inherit;font-size:13px;font-weight:600;color:#021014;padding:9px 18px;border-radius:999px;border:1px solid rgba(0,180,216,.8);background:linear-gradient(180deg,#2fd0ee,#00a9cc);box-shadow:0 0 18px rgba(0,180,216,.4);transition:transform .15s ease,box-shadow .2s ease}
+.gb-cta:hover,.gb-cta:focus-visible{transform:translateY(-1px);box-shadow:0 0 26px rgba(0,180,216,.65)}
 .gb-bubble[data-cta="top"] .gb-cta{display:inline-block}
 
 .gb-fab{position:absolute;bottom:calc(100% - 6px);display:flex;align-items:flex-end;gap:10px;pointer-events:none}
@@ -1115,12 +1115,11 @@ const CSS = `
 
 @media (max-width:639px){
   .gb-wrap{width:104px;height:104px}
-  .gb-bubble{width:min(78vw,280px);bottom:calc(100% + 8px)!important}
+  .gb-bubble{width:min(82vw,300px);padding:16px 22px;border-radius:36px;bottom:calc(100% + 8px)!important}
+  .gb-text{font-size:14px}
   .gb-wrap.has-fab .gb-bubble{bottom:calc(100% + 66px)!important}
   .gb-wrap[data-side="right"] .gb-bubble{right:0;left:auto}
   .gb-wrap[data-side="left"] .gb-bubble{left:0;right:auto}
-  .gb-wrap[data-side="right"] .gb-bubble::after{right:38px;bottom:-6px;border-width:0 1px 1px 0}
-  .gb-wrap[data-side="left"] .gb-bubble::after{left:38px;right:auto;bottom:-6px;border-width:0 1px 1px 0}
 }
 @media (prefers-reduced-motion:reduce){.gb-bubble,.gb-fab-btn{transition:none}}
 `;

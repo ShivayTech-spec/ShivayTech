@@ -14,7 +14,7 @@ const LINKS = [
   { label: "Contact Us", href: "/Contact", icon: "mail" },
 ] as const
 
-const CTA = { label: "Get a Quote", href: "/contact" }
+const CTA = { label: "Get a Quote", href: "/Contact" }
 
 type IconName = (typeof LINKS)[number]["icon"]
 

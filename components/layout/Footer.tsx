@@ -728,7 +728,7 @@ const servicesRight: { label: string; href: string; icon: ReactNode }[] = [
     ),
   },
   { label: 'Digital Marketing', href: '/services#digital-marketing', icon: <Ico><path d="M4 10v4h3l7 4V6L7 10H4Z" /><path d="M17 9a4 4 0 0 1 0 6" /></Ico> },
-  { label: 'Consultation', href: '/services#consultation', icon: <Ico><path d="M4 5h16v11H9l-5 4V5Z" /><path d="M8 9h8M8 12h5" /></Ico> },
+  { label: 'Consultation', href: '/Contact', icon: <Ico><path d="M4 5h16v11H9l-5 4V5Z" /><path d="M8 9h8M8 12h5" /></Ico> },
 ];
 
 const socials: { label: string; href: string; icon: ReactNode }[] = [
@@ -936,7 +936,7 @@ const Footer = forwardRef<FooterHandle, FooterProps>(function Footer(
             </p>
             <div className="sx-actions">
               <span className="rv rv-pop" style={dl(0.8)}>
-                <Link className="sx-cta i-glow" href="/contact">
+                <Link className="sx-cta i-glow" href="/Contact">
                   Get a Quote
                   <Arrow />
                 </Link>
