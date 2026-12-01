@@ -823,7 +823,7 @@ function ProjectRail({ items, contactHref, autoplay }: { items: WorkProject[]; c
 }
 
 /* ------------------------------ section ------------------------------ */
-export default function TemplatesShowcase({ projects = DEFAULT_PROJECTS, templatesHref = "#templates", contactHref = "/contact", autoplay = true }: Props) {
+export default function TemplatesShowcase({ projects = DEFAULT_PROJECTS, templatesHref = "#templates", contactHref = "/Contact", autoplay = true }: Props) {
   const rootRef = React.useRef<HTMLElement>(null);
 
   React.useEffect(() => {

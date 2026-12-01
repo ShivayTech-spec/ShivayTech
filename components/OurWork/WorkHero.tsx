@@ -837,7 +837,7 @@ function ProjectRail({ items, contactHref, autoplay }: { items: WorkProject[]; c
 }
 
 /* ------------------------------ hero ------------------------------ */
-export default function WorkHero({ projects = DEFAULT_PROJECTS, projectsHref = "#projects", contactHref = "/contact", railSide = "right", autoplay = true }: Props) {
+export default function WorkHero({ projects = DEFAULT_PROJECTS, projectsHref = "#projects", contactHref = "/Contact", railSide = "right", autoplay = true }: Props) {
   const rootRef = React.useRef<HTMLElement>(null);
 
   React.useEffect(() => {

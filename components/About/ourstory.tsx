@@ -108,7 +108,6 @@ const DOT_TOP = 46; // px, must match .ost-node top in the CSS
 
 /* ============================== HELPERS ============================== */
 
-const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
 const prefersReduced = () =>
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -210,7 +209,6 @@ export default function OurStory() {
   const jumpRef = useRef<(i: number) => void>(() => {});
 
   const [active, setActive] = useState(-1);
-  const [pct, setPct] = useState(0);
   const [flipped, setFlipped] = useState<boolean[]>(VALUES.map(() => false));
   const typed = useTypewriter(PHRASES);
 
@@ -328,7 +326,6 @@ export default function OurStory() {
     let raf = 0;
     let visible = true;
     let lastActive = -2;
-    let lastPct = -1;
 
     const layout = () => {
       const box = flight.getBoundingClientRect();
@@ -402,11 +399,7 @@ export default function OurStory() {
         lastActive = a;
         setActive(a);
       }
-      const pc = Math.round((cur / L) * 100);
-      if (pc !== lastPct) {
-        lastPct = pc;
-        setPct(pc);
-      }
+     
     };
 
     jumpRef.current = (i: number) => {
@@ -431,10 +424,7 @@ export default function OurStory() {
     };
   }, []);
 
-  const go = (dir: 1 | -1) => {
-    const next = clamp(active + dir, 0, CHAPTERS.length - 1);
-    jumpRef.current(next);
-  };
+
 
   const toggleFlip = (i: number) =>
     setFlipped((f) => f.map((v, k) => (k === i ? !v : v)));
@@ -477,51 +467,7 @@ export default function OurStory() {
 
       {/* ---------- flight path timeline ---------- */}
       <div ref={flightRef} className="ost-flight">
-        <div className="ost-hud">
-          <div className="ost-hud__pill">
-            <button
-              type="button"
-              className="ost-hud__arrow"
-              onClick={() => go(-1)}
-              aria-label="Previous chapter"
-              disabled={active <= 0}
-            >
-              ‹
-            </button>
-            <div className="ost-hud__info">
-              <div className="ost-hud__row">
-                <strong>{active < 0 ? "Ready for launch" : `Chapter ${active + 1} of ${CHAPTERS.length}`}</strong>
-                <em>{pct}%</em>
-              </div>
-              <span key={active} className="ost-hud__title">
-                {active < 0 ? "Keep scrolling" : CHAPTERS[active].title}
-              </span>
-              <div className="ost-hud__dots">
-                {CHAPTERS.map((c, i) => (
-                  <button
-                    key={c.title}
-                    type="button"
-                    className={i <= active ? (i === active ? "is-now" : "is-on") : ""}
-                    onClick={() => jumpRef.current(i)}
-                    aria-label={`Go to chapter ${i + 1}: ${c.title}`}
-                  />
-                ))}
-              </div>
-              <i className="ost-hud__bar">
-                <b style={{ width: `${pct}%` }} />
-              </i>
-            </div>
-            <button
-              type="button"
-              className="ost-hud__arrow"
-              onClick={() => go(1)}
-              aria-label="Next chapter"
-              disabled={active >= CHAPTERS.length - 1}
-            >
-              ›
-            </button>
-          </div>
-        </div>
+      
 
         <svg ref={svgRef} className="ost-svg" aria-hidden="true" preserveAspectRatio="none">
           <defs>
@@ -739,41 +685,6 @@ const css = `
 .ost-ship{filter:drop-shadow(0 0 9px rgba(90,175,255,.95))}
 .ost-flame{fill:#6fc3ff;animation:ost-flame .18s ease-in-out infinite alternate;transform-origin:-12px 0}
 
-.ost-hud{position:sticky;top:84px;height:0;z-index:6;display:flex;justify-content:flex-end;align-items:flex-start;pointer-events:none}
-.ost-hud__pill{
-  pointer-events:auto;display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:26px;
-  background:linear-gradient(160deg,rgba(20,50,130,.55),rgba(6,14,40,.82));backdrop-filter:blur(12px);
-  border:1.5px solid rgba(80,170,255,.75);
-  box-shadow:0 0 22px rgba(43,140,255,.45), inset 0 1.5px 0 rgba(200,230,255,.4), inset 0 -8px 18px rgba(10,30,90,.6);
-  user-select:none;-webkit-user-select:none;
-}
-.ost-hud__arrow{
-  flex:0 0 auto;width:34px;height:34px;padding:0;border-radius:50%;cursor:pointer;font-size:1.3rem;line-height:1;color:#fff;
-  background:rgba(20,50,130,.5);border:1px solid rgba(80,170,255,.75);font-family:inherit;
-  display:grid;place-items:center;transition:box-shadow .2s ease, opacity .2s ease, transform .2s ease;
-}
-.ost-hud__arrow:hover:not(:disabled){box-shadow:0 0 16px rgba(90,175,255,.95);transform:scale(1.06)}
-.ost-hud__arrow:disabled{opacity:.3;cursor:default}
-.ost-hud__arrow:focus-visible,.ost-hud__dots button:focus-visible{outline:2px solid var(--blue-soft);outline-offset:2px}
-.ost-hud__info{display:flex;flex-direction:column;gap:5px;width:190px}
-.ost-hud__row{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
-.ost-hud__row strong{font-size:.8rem;font-weight:700;color:#eaf3ff;white-space:nowrap}
-.ost-hud__row em{font-style:normal;font-size:.72rem;font-weight:700;color:var(--blue-soft);text-shadow:0 0 8px rgba(60,160,255,.8)}
-.ost-hud__title{
-  font-size:.78rem;color:var(--silver-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-  animation:ost-title .45s cubic-bezier(.2,.8,.2,1);
-}
-.ost-hud__dots{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:2px 0}
-.ost-hud__dots button{
-  width:9px;height:9px;padding:0;border-radius:50%;cursor:pointer;
-  background:rgba(120,180,255,.22);border:1px solid rgba(100,175,255,.5);
-  transition:background .3s ease, box-shadow .3s ease, transform .3s ease;
-}
-.ost-hud__dots button:hover{transform:scale(1.3)}
-.ost-hud__dots button.is-on{background:#7bbcff;border-color:#7bbcff}
-.ost-hud__dots button.is-now{background:#e6f4ff;border-color:#fff;box-shadow:0 0 10px 2px rgba(90,175,255,.95);transform:scale(1.25)}
-.ost-hud__bar{display:block;height:3px;border-radius:3px;background:rgba(120,180,255,.2);overflow:hidden}
-.ost-hud__bar b{display:block;height:100%;background:linear-gradient(90deg,#1d5fd0,#9fd0ff);box-shadow:0 0 8px rgba(90,175,255,.9)}
 
 .ost-chapters{list-style:none;margin:0;padding:0;position:relative;z-index:1}
 .ost-ch{position:relative;display:grid;grid-template-columns:1fr 1fr;margin-bottom:clamp(60px,11vh,140px)}
@@ -934,7 +845,6 @@ const css = `
 
 /* ---------- keyframes ---------- */
 @keyframes ost-blink{50%{opacity:0}}
-@keyframes ost-title{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @keyframes ost-cue{0%,100%{transform:scaleY(.4);opacity:.4;transform-origin:top}50%{transform:scaleY(1);opacity:1;transform-origin:top}}
 @keyframes ost-flame{from{transform:scaleX(.7);opacity:.7}to{transform:scaleX(1.15);opacity:1}}
 @keyframes ost-ping{0%{transform:scale(.8);opacity:1}100%{transform:scale(1.5);opacity:0}}
@@ -950,9 +860,6 @@ const css = `
   .ost-ch{grid-template-columns:1fr}
   .ost-ch.is-left .ost-card,.ost-ch.is-right .ost-card{grid-column:1;justify-self:stretch;margin:0 0 0 60px;width:auto}
   .ost-node{left:26px}
-  .ost-hud{top:70px}
-  .ost-hud__pill{padding:8px 9px;gap:8px;border-radius:22px}
-  .ost-hud__info{width:140px}
   .ost-card__num{font-size:4rem}
 }
 @media (max-width:520px){

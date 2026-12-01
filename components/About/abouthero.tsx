@@ -204,7 +204,7 @@ export default function AboutHero() {
           </p>
 
           <div className="abt__actions">
-            <a href="#contact" className="abt-btn abt-btn--outline">
+            <a href="/Contact" className="abt-btn abt-btn--outline">
               Get a Quote
             </a>
             <a href="#services" className="abt-btn abt-btn--solid">
