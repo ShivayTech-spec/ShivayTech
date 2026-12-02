@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 /**
- * ShivayTech – Our Story
+ * ShivayTech – Our Story  (mobile-optimised)
  * Single file, CSS embedded. Drop into components/sections/OurStory.tsx
  * All class names use the "ost-" prefix so they can't clash with other sections.
  *
@@ -91,12 +91,6 @@ const CLIENTS = [
   "Shivay Fashion",
 ];
 
-const PHRASES = [
-  "We started with websites.",
-  "We stayed for the results.",
-  "Now we help businesses grow.",
-];
-
 const FOUNDER = {
   quote:
     "I never wanted to be the agency that hands over a website and disappears. I wanted to be the team that stays until the phone starts ringing.",
@@ -105,49 +99,12 @@ const FOUNDER = {
 };
 
 const DOT_TOP = 46; // px, must match .ost-node top in the CSS
+const LITE_MQ = "(max-width: 980px), (hover: none)"; // phones, tablets, touch devices
 
 /* ============================== HELPERS ============================== */
 
 const prefersReduced = () =>
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-function useTypewriter(phrases: string[]) {
-  const [text, setText] = useState(phrases[0]);
-  useEffect(() => {
-    if (prefersReduced()) return;
-    let i = 0;
-    let j = 0;
-    let del = false;
-    let t = 0;
-    const tick = () => {
-      const full = phrases[i];
-      if (!del) {
-        j++;
-        setText(full.slice(0, j));
-        if (j === full.length) {
-          del = true;
-          t = window.setTimeout(tick, 1800);
-          return;
-        }
-        t = window.setTimeout(tick, 55);
-      } else {
-        j--;
-        setText(full.slice(0, j));
-        if (j === 0) {
-          del = false;
-          i = (i + 1) % phrases.length;
-          t = window.setTimeout(tick, 350);
-          return;
-        }
-        t = window.setTimeout(tick, 28);
-      }
-    };
-    setText("");
-    t = window.setTimeout(tick, 500);
-    return () => window.clearTimeout(t);
-  }, [phrases]);
-  return text;
-}
 
 function Counter({ value, suffix, label }: { value: number; suffix: string; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -210,9 +167,10 @@ export default function OurStory() {
 
   const [active, setActive] = useState(-1);
   const [flipped, setFlipped] = useState<boolean[]>(VALUES.map(() => false));
-  const typed = useTypewriter(PHRASES);
 
-  /* ---------- warp starfield (reacts to scroll speed) ---------- */
+  /* ---------- warp starfield (reacts to scroll speed) ----------
+     Phones: fewer stars, no glow blur, ~30fps, ignores height-only resizes (browser bars),
+     and the loop fully stops when the section is off screen or the tab is hidden. */
   useEffect(() => {
     const canvas = canvasRef.current;
     const root = rootRef.current;
@@ -220,12 +178,16 @@ export default function OurStory() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const mq = window.matchMedia(LITE_MQ);
+    let lite = mq.matches;
     const reduce = prefersReduced();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, lite ? 1.5 : 2);
     let w = 0;
     let h = 0;
+    let lastW = 0;
+    let lastT = 0;
     let raf = 0;
-    let visible = true;
+    let visible = false;
     let last = window.scrollY;
     let vel = 0;
 
@@ -233,13 +195,17 @@ export default function OurStory() {
     let stars: Star[] = [];
 
     const resize = () => {
+      lite = mq.matches;
       const rect = canvas.getBoundingClientRect();
+      // mobile browser bars show/hide fire resize while scrolling: ignore height-only changes
+      if (lite && lastW && Math.abs(rect.width - lastW) < 1) return;
+      lastW = rect.width;
       w = rect.width;
       h = rect.height;
       canvas.width = w * dpr;
       canvas.height = h * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const count = Math.floor((w * h) / 5200);
+      const count = lite ? Math.min(110, Math.floor((w * h) / 10000)) : Math.floor((w * h) / 5200);
       stars = Array.from({ length: count }, () => {
         const blue = Math.random() < 0.22;
         return {
@@ -254,19 +220,19 @@ export default function OurStory() {
       });
     };
 
-    const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting), { threshold: 0 });
-    io.observe(root);
-
-    const draw = () => {
+    const draw = (t: number) => {
       raf = requestAnimationFrame(draw);
-      if (!visible) return;
+      if (lite && t - lastT < 32) return; // cap at ~30fps on mobile
+      lastT = t;
+
       const dy = window.scrollY - last;
       last = window.scrollY;
       vel += (dy - vel) * 0.18;
+      const k = lite ? 2 : 1;
 
       ctx.clearRect(0, 0, w, h);
       for (const st of stars) {
-        st.a += st.s;
+        st.a += st.s * k;
         if (!reduce) {
           st.y -= vel * st.z * 0.5;
           if (st.y < -80) st.y = h + 80;
@@ -283,32 +249,61 @@ export default function OurStory() {
           ctx.lineTo(st.x, st.y + len);
           ctx.stroke();
         } else {
-          if (st.blue) {
-            ctx.shadowBlur = 12;
-            ctx.shadowColor = "rgba(40,140,255,0.9)";
-          } else {
-            ctx.shadowBlur = 0;
+          if (!lite) {
+            if (st.blue) {
+              ctx.shadowBlur = 12;
+              ctx.shadowColor = "rgba(40,140,255,0.9)";
+            } else {
+              ctx.shadowBlur = 0;
+            }
           }
           ctx.fillStyle = col;
           ctx.beginPath();
-          ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+          ctx.arc(st.x, st.y, lite && st.blue ? st.r * 1.25 : st.r, 0, Math.PI * 2);
           ctx.fill();
-          ctx.shadowBlur = 0;
+          if (!lite) ctx.shadowBlur = 0;
         }
       }
     };
 
+    const start = () => {
+      if (raf) return;
+      last = window.scrollY;
+      vel = 0;
+      raf = requestAnimationFrame(draw);
+    };
+    const stop = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+    };
+
+    const io = new IntersectionObserver(
+      ([e]) => {
+        visible = e.isIntersecting;
+        if (visible && !document.hidden) start();
+        else stop();
+      },
+      { threshold: 0 }
+    );
+    const onVis = () => {
+      if (document.hidden) stop();
+      else if (visible) start();
+    };
+
     resize();
-    draw();
-    window.addEventListener("resize", resize);
+    io.observe(root);
+    window.addEventListener("resize", resize, { passive: true });
+    document.addEventListener("visibilitychange", onVis);
     return () => {
-      cancelAnimationFrame(raf);
+      stop();
       io.disconnect();
       window.removeEventListener("resize", resize);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, []);
 
-  /* ---------- flight path: draws as you scroll, ship rides it ---------- */
+  /* ---------- flight path: draws as you scroll, ship rides it ----------
+     The loop only runs while the scroll position is still catching up, then goes idle. */
   useEffect(() => {
     const flight = flightRef.current;
     const svg = svgRef.current;
@@ -317,6 +312,7 @@ export default function OurStory() {
     const ship = shipRef.current;
     if (!flight || !svg || !base || !prog || !ship) return;
 
+    const mq = window.matchMedia(LITE_MQ);
     const reduce = prefersReduced();
     let L = 1;
     let nodeY: number[] = [];
@@ -324,8 +320,9 @@ export default function OurStory() {
     let samples: { len: number; y: number }[] = [];
     let cur = 0;
     let raf = 0;
-    let visible = true;
+    let visible = false;
     let lastActive = -2;
+    let lastWinW = window.innerWidth;
 
     const layout = () => {
       const box = flight.getBoundingClientRect();
@@ -354,7 +351,7 @@ export default function OurStory() {
       L = base.getTotalLength();
       prog.style.strokeDasharray = `${L}`;
 
-      const N = 500;
+      const N = mobile ? 240 : 500;
       samples = [];
       for (let k = 0; k <= N; k++) {
         const len = (L * k) / N;
@@ -364,6 +361,7 @@ export default function OurStory() {
         for (const s of samples) if (s.y >= y) return s.len;
         return L;
       });
+      kick();
     };
 
     const lenAtY = (y: number) => {
@@ -379,14 +377,7 @@ export default function OurStory() {
       return samples[lo].len;
     };
 
-    const frame = () => {
-      raf = requestAnimationFrame(frame);
-      if (!visible || !samples.length) return;
-      const box = flight.getBoundingClientRect();
-      const lineY = window.innerHeight * 0.5 - box.top;
-      const target = lenAtY(lineY);
-      cur += (target - cur) * (reduce ? 1 : 0.14);
-
+    const render = () => {
       prog.style.strokeDashoffset = `${L - cur}`;
       const p = base.getPointAtLength(cur);
       const q = base.getPointAtLength(Math.min(L, cur + 2));
@@ -399,8 +390,24 @@ export default function OurStory() {
         lastActive = a;
         setActive(a);
       }
-     
     };
+
+    const tick = () => {
+      raf = 0;
+      if (!visible || !samples.length) return;
+      const box = flight.getBoundingClientRect();
+      const lineY = window.innerHeight * 0.5 - box.top;
+      const target = lenAtY(lineY);
+      cur += (target - cur) * (reduce ? 1 : 0.14);
+      if (Math.abs(target - cur) < 0.4) cur = target;
+      render();
+      if (cur !== target) raf = requestAnimationFrame(tick); // keep going only until it catches up
+    };
+
+    function kick() {
+      if (raf || !visible) return;
+      raf = requestAnimationFrame(tick);
+    }
 
     jumpRef.current = (i: number) => {
       const box = flight.getBoundingClientRect();
@@ -408,26 +415,40 @@ export default function OurStory() {
       window.scrollTo({ top, behavior: reduce ? "auto" : "smooth" });
     };
 
-    const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting), { threshold: 0 });
+    const io = new IntersectionObserver(
+      ([e]) => {
+        visible = e.isIntersecting;
+        if (visible) kick();
+        else if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+      },
+      { threshold: 0 }
+    );
     io.observe(flight);
     const ro = new ResizeObserver(layout);
     ro.observe(flight);
-    window.addEventListener("resize", layout);
+    const onResize = () => {
+      // on phones the browser bars change the height while scrolling: only rebuild when the width changes
+      if (mq.matches && window.innerWidth === lastWinW) return;
+      lastWinW = window.innerWidth;
+      layout();
+    };
+    window.addEventListener("resize", onResize, { passive: true });
+    window.addEventListener("scroll", kick, { passive: true });
 
     layout();
-    frame();
     return () => {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
       io.disconnect();
       ro.disconnect();
-      window.removeEventListener("resize", layout);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", kick);
     };
   }, []);
 
-
-
-  const toggleFlip = (i: number) =>
-    setFlipped((f) => f.map((v, k) => (k === i ? !v : v)));
+  const toggleFlip = (i: number) => setFlipped((f) => f.map((v, k) => (k === i ? !v : v)));
 
   return (
     <section ref={rootRef} id="our-story" className="ost" aria-labelledby="ost-title">
@@ -439,36 +460,33 @@ export default function OurStory() {
       </div>
 
       {/* ---------- header ---------- */}
-      {/* ---------- header ---------- */}
-<header className="ost-head">
-  <svg className="ost-head__star" viewBox="0 0 100 100" aria-hidden="true">
-    <defs>
-      <linearGradient id="ost-head-g" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stopColor="#d6ecff" />
-        <stop offset="1" stopColor="#2b8cff" />
-      </linearGradient>
-    </defs>
-    <path
-      d="M50 4 C53 36 64 47 96 50 C64 53 53 64 50 96 C47 64 36 53 4 50 C36 47 47 36 50 4 Z"
-      fill="url(#ost-head-g)"
-    />
-  </svg>
-  <h2 id="ost-title" className="ost-title">
-    Our Story
-  </h2>
-  <p className="ost-sub">
-    How ShivayTech went from building sites to growing businesses. Keep scrolling and follow the flight path from our
-    first website to where we are today.
-  </p>
-  <svg className="ost-head__chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M5 9 L12 16 L19 9" />
-  </svg>
-</header>
+      <header className="ost-head">
+        <svg className="ost-head__star" viewBox="0 0 100 100" aria-hidden="true">
+          <defs>
+            <linearGradient id="ost-head-g" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stopColor="#d6ecff" />
+              <stop offset="1" stopColor="#2b8cff" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M50 4 C53 36 64 47 96 50 C64 53 53 64 50 96 C47 64 36 53 4 50 C36 47 47 36 50 4 Z"
+            fill="url(#ost-head-g)"
+          />
+        </svg>
+        <h2 id="ost-title" className="ost-title">
+          Our Story
+        </h2>
+        <p className="ost-sub">
+          How ShivayTech went from building sites to growing businesses. Keep scrolling and follow the flight path from our
+          first website to where we are today.
+        </p>
+        <svg className="ost-head__chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M5 9 L12 16 L19 9" />
+        </svg>
+      </header>
 
       {/* ---------- flight path timeline ---------- */}
       <div ref={flightRef} className="ost-flight">
-      
-
         <svg ref={svgRef} className="ost-svg" aria-hidden="true" preserveAspectRatio="none">
           <defs>
             <linearGradient id="ost-ship" x1="0" y1="0" x2="1" y2="1">
@@ -741,7 +759,7 @@ const css = `
   border:1.5px solid rgba(80,170,255,.8);
   box-shadow:0 0 20px rgba(43,140,255,.4), inset 0 2px 0 rgba(200,230,255,.45), inset 0 -10px 24px rgba(10,30,90,.7);
 }
-.ost-stat strong{display:block;font-size:clamp(2.2rem,4vw,3.4rem);font-weight:800;line-height:1.05;color:#f2f7ff;text-shadow:0 0 20px rgba(60,160,255,.9)}
+.ost-stat strong{display:block;font-size:clamp(2.2rem,4vw,3.4rem);font-weight:800;line-height:1.05;color:#f2f7ff;text-shadow:0 0 20px rgba(60,160,255,.9);font-variant-numeric:tabular-nums}
 .ost-stat span{display:block;margin-top:8px;font-size:.9rem;color:var(--silver-dim)}
 
 /* ---------- founder + values ---------- */
@@ -871,5 +889,105 @@ const css = `
   .ost-marquee{overflow-x:auto}
   .ost-marquee__track{animation:none}
   .ost-card,.ost-flip__in{transition:none}
+}
+
+/* ====================================================================
+   MOBILE: layout, touch scrolling and performance.
+   Everything below sits inside media queries, so the desktop view is untouched.
+   ==================================================================== */
+
+/* ---------- tablets and phones ---------- */
+@media (max-width:980px){
+  .ost{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+  .ost button,.ost a{touch-action:manipulation}
+
+  /* the star sky follows the small viewport so browser bars never resize it */
+  @supports (height:100svh){
+    .ost__sky{height:100svh;margin-bottom:-100svh}
+  }
+
+  /* cheaper paint: no live blur, no filters on things that move */
+  .ost-card{
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+    background:linear-gradient(160deg,rgba(60,120,210,.3),rgba(14,36,100,.5) 45%,rgba(6,14,40,.9));
+    box-shadow:0 0 10px rgba(43,140,255,.2), inset 0 0 14px rgba(10,30,90,.5);
+    transition:opacity .45s ease, transform .45s cubic-bezier(.2,.8,.2,1), border-color .4s ease, box-shadow .4s ease;
+  }
+  .ost-ch.is-current .ost-card{box-shadow:0 0 18px rgba(43,140,255,.5), inset 0 0 18px rgba(43,140,255,.2)}
+  .ost-path--prog{filter:none}
+  .ost-ship{filter:none}
+  .ost-head::before{filter:none}
+  .ost-head__star,.ost-outro__star,.ost-founder__mark{filter:none}
+  .ost-outro__star{animation:none}
+  .ost-title,.ost-outro__title{filter:none}
+  .ost-flip__f svg{filter:none}
+  .ost-stat,.ost-founder,.ost-flip__f,.ost-flip__b,.ost-cta{box-shadow:0 0 14px rgba(43,140,255,.3), inset 0 0 18px rgba(10,30,90,.6)}
+  .ost-marquee__track{will-change:transform}
+  .ost-marquee__track span{box-shadow:inset 0 0 10px rgba(43,140,255,.15)}
+
+  /* render the lower blocks only when they get close to the screen */
+  .ost-stats,.ost-duo,.ost-clients,.ost-cta{content-visibility:auto;contain-intrinsic-size:auto 520px}
+  .ost-outro{min-height:min(100svh,640px);padding:72px 16px calc(80px + env(safe-area-inset-bottom,0px))}
+
+  /* bigger touch target for the chapter dots */
+  .ost-node::before{content:"";position:absolute;inset:-8px;border-radius:50%}
+}
+
+/* ---------- touch screens: no sticky hover effects ---------- */
+@media (hover:none){
+  .ost-btn--outline:hover,.ost-btn--solid:hover{transform:none}
+  .ost-btn--outline:hover{box-shadow:0 0 16px rgba(43,140,255,.45), inset 0 0 12px rgba(43,140,255,.18)}
+  .ost-btn--solid:hover{box-shadow:0 0 22px rgba(70,160,255,.45)}
+  .ost-btn:active{opacity:.85}
+  .ost-flip:active .ost-flip__in{opacity:.9}
+}
+
+/* ---------- phones ---------- */
+@media (max-width:760px){
+  .ost{padding-left:14px;padding-right:14px}
+  .ost__sky{margin-left:-14px;margin-right:-14px}
+  .ost-head{padding-top:84px;padding-bottom:32px}
+  .ost-title{font-size:clamp(2.2rem,11vw,3rem);margin-bottom:18px}
+  .ost-sub{font-size:1rem;margin-bottom:28px}
+  .ost-flight{padding-top:8px}
+  .ost-ch{margin-bottom:56px}
+  .ost-ch:last-child{margin-bottom:36px}
+  .ost-ch.is-left .ost-card,.ost-ch.is-right .ost-card{margin-left:54px}
+  .ost-card{padding:22px 18px 18px;border-radius:18px}
+  .ost-card h3{font-size:1.2rem}
+  .ost-card__text{font-size:.95rem;line-height:1.65}
+  .ost-card__num{font-size:3.4rem;right:12px}
+  .ost-stats{gap:12px}
+  .ost-stat{padding:20px 12px;border-radius:18px}
+  .ost-stat strong{font-size:2.1rem}
+  .ost-stat span{font-size:.82rem}
+  .ost-founder{padding:24px 20px;border-radius:20px}
+  .ost-founder__sign{font-size:2.1rem}
+  .ost-flip{min-height:190px}
+  .ost-flip__in{min-height:190px}
+  .ost-flip__f,.ost-flip__b{padding:18px;border-radius:18px}
+  .ost-flip__f svg{left:18px;top:18px}
+  .ost-marquee__track{animation-duration:26s}
+  .ost-marquee__track span{padding:10px 18px;font-size:.88rem}
+  .ost-cta{padding:30px 18px;border-radius:22px}
+  .ost-cta__row{gap:12px}
+  .ost-btn{min-height:48px}
+}
+
+/* ---------- small phones ---------- */
+@media (max-width:400px){
+  .ost{padding-left:12px;padding-right:12px}
+  .ost__sky{margin-left:-12px;margin-right:-12px}
+  .ost-ch.is-left .ost-card,.ost-ch.is-right .ost-card{margin-left:50px}
+  .ost-node{width:30px;height:30px;margin:-15px 0 0 -15px}
+  .ost-stat strong{font-size:1.85rem}
+  .ost-stat{padding:18px 8px}
+  .ost-chips li{font-size:.72rem;padding:4px 10px}
+}
+
+/* ---------- short landscape phones ---------- */
+@media (max-width:980px) and (orientation:landscape) and (max-height:520px){
+  .ost-head{padding-top:64px}
+  .ost-outro{min-height:auto;padding-top:56px;padding-bottom:56px}
 }
 `;

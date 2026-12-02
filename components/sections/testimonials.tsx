@@ -745,7 +745,8 @@ function Galaxy({
 		const mem = nav.deviceMemory || 4
 		const ultra = !!nav.connection?.saveData || mem <= 2 || (small && (cores <= 4 || mem <= 3))
 		const weak = ultra || small || cores <= 4 || mem <= 4
-		const density = ultra ? 0.1 : weak ? 0.2 : 0.5
+		// MOBILE: phones get a lighter particle budget than other "weak" devices (desktop tiers unchanged)
+		const density = ultra ? 0.1 : small ? 0.14 : weak ? 0.2 : 0.5
 		const baseDpr = ultra ? 0.75 : weak ? 1 : Math.min(devicePixelRatio || 1, 1.75)
 		const FRAME_MS = weak ? 30 : 15
 		let q = 1 // dynamic resolution multiplier: only ever goes down
@@ -1050,16 +1051,23 @@ const GalaxyLayer = memo(Galaxy)
 /*  React state only holds things that change the markup (hint text,  */
 /*  mute icon, compact layout), so scrolling and dragging never        */
 /*  re-render the whole component every frame.                         */
+/*                                                                     */
+/*  MOBILE: touch devices use press-and-hold to pick a card up, so a   */
+/*  normal swipe over a card always scrolls the page (touch-action:    */
+/*  pan-y). Mouse / pen behave exactly as before.                      */
 /* ------------------------------------------------------------------ */
 const SHADOW_IDLE = "0 0 10px rgba(37,99,235,0.5)"
 const SHADOW_DRAG = "0 0 18px rgba(59,130,246,0.9)"
+
+const HOLD_MS = 170 // press-and-hold time before a touch drag starts
+const HOLD_SLOP = 8 // px the finger may move during the hold before it counts as a scroll
 
 const CSS = `
 .st-sec{position:relative;height:320vh;height:320svh;background:#000;overflow-x:clip}
 .st-stage{position:sticky;top:0;width:100%;height:100vh;height:100svh;overflow:hidden;contain:layout paint;
   background:#000;-webkit-tap-highlight-color:transparent}
 .st-card{position:absolute;left:50%;top:50%;translate:-50% -50%;opacity:0;pointer-events:none;cursor:grab;touch-action:none;
-  user-select:none;-webkit-user-select:none;border-radius:18px;background:rgba(4,10,32,.9);
+  user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;border-radius:18px;background:rgba(4,10,32,.9);
   border:1px solid rgba(59,130,246,.75);color:#e6efff;will-change:transform,opacity;box-sizing:border-box;
   backface-visibility:hidden;contain:layout style}
 .st-btn{position:absolute;z-index:60;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;
@@ -1076,9 +1084,20 @@ const CSS = `
 .st-chev{width:22px;height:22px;margin-top:10px;stroke:#7cb2ff;animation:st-bob 1.8s ease-in-out infinite}
 @keyframes st-bob{0%,100%{transform:translateY(0);opacity:.55}50%{transform:translateY(7px);opacity:1}}
 @media (prefers-reduced-motion:reduce){.st-chev{animation:none}}
+
+/* ---- touch devices: vertical swipes over a card scroll the page; drag starts after a press-and-hold ---- */
+@media (pointer:coarse){.st-card{touch-action:pan-y}}
+
+/* ---- short landscape phones: keep the heading from covering the cards ---- */
+@media (max-height:520px) and (orientation:landscape){
+  .st-head{top:calc(2% + env(safe-area-inset-top,0px))}
+  .st-star,.st-sub,.st-chev{display:none}
+  .st-title{font-size:22px}
+}
 `
 
 type DragState = { id: number; sx: number; sy: number; ox: number; oy: number; cx: number; cy: number }
+type PressState = { id: number; x: number; y: number; timer: number }
 
 export default function Testimonials() {
 	const sectionRef = useRef<HTMLElement>(null)
@@ -1095,14 +1114,17 @@ export default function Testimonials() {
 
 	const sizeRef = useRef({ w: 1200, h: 800 })
 	const mobileRef = useRef(false)
+	const coarseRef = useRef(false)
 	const offsetsRef = useRef<Record<number, { x: number; y: number }>>({})
 	const dismissedRef = useRef<Set<number>>(new Set())
 	const draggingRef = useRef<number | null>(null)
 	const dragRef = useRef<DragState | null>(null)
+	const pressRef = useRef<PressState | null>(null)
 	const dragRaf = useRef(0)
 
 	const [near, setNear] = useState(false)
 	const [compact, setCompact] = useState(false) // phones + short landscape screens
+	const [coarse, setCoarse] = useState(false) // touch-first device (hint text only)
 	const [early, setEarly] = useState(true) // p < 0.08 -> intro still visible
 	const [dismissedCount, setDismissedCount] = useState(0)
 	const [hot, setHot] = useState(false)
@@ -1171,6 +1193,14 @@ export default function Testimonials() {
 
 	const applyAll = useCallback(() => REVIEWS.forEach(applyCard), [applyCard])
 
+	const cancelPress = useCallback(() => {
+		const p = pressRef.current
+		if (p) {
+			clearTimeout(p.timer)
+			pressRef.current = null
+		}
+	}, [])
+
 	/* ---- only create the galaxy (WebGL context + particles) when the section is about to scroll into view ---- */
 	useEffect(() => {
 		const el = sectionRef.current
@@ -1198,8 +1228,9 @@ export default function Testimonials() {
 		() => () => {
 			sound.dispose()
 			cancelAnimationFrame(dragRaf.current)
+			cancelPress()
 		},
-		[sound]
+		[sound, cancelPress]
 	)
 
 	const toggleMute = () => {
@@ -1208,6 +1239,18 @@ export default function Testimonials() {
 		sound.setMuted(next)
 		if (!next) sound.unlock()
 	}
+
+	/* ---- while a card is being dragged on a touch screen, stop the page from scrolling under the finger
+	        (needs a native, non-passive listener: React's touch handlers are passive) ---- */
+	useEffect(() => {
+		const el = stageRef.current
+		if (!el) return
+		const block = (e: TouchEvent) => {
+			if (draggingRef.current !== null && e.cancelable) e.preventDefault()
+		}
+		el.addEventListener("touchmove", block, { passive: false })
+		return () => el.removeEventListener("touchmove", block)
+	}, [])
 
 	/* ---- stage size (runs before the scroll effect so progress uses the real stage height) ---- */
 	useEffect(() => {
@@ -1218,6 +1261,9 @@ export default function Testimonials() {
 			const h = el.clientHeight
 			sizeRef.current = { w, h }
 			mobileRef.current = w < 700
+			const c = matchMedia("(pointer: coarse)").matches
+			coarseRef.current = c
+			setCoarse(c) // no-op unless it flips
 			setCompact(w < 700 || h < 520) // no-op unless it flips
 			applyAll()
 		}
@@ -1287,17 +1333,53 @@ export default function Testimonials() {
 		applyCard(r)
 	}, [basePos, inGalaxy, applyCard])
 
+	const beginDrag = useCallback(
+		(r: Review, el: HTMLDivElement, pointerId: number, x: number, y: number) => {
+			try {
+				el.setPointerCapture(pointerId)
+			} catch {
+				/* pointer already gone */
+			}
+			const o = offsetsRef.current[r.id] ?? { x: 0, y: 0 }
+			dragRef.current = { id: r.id, sx: x, sy: y, ox: o.x, oy: o.y, cx: x, cy: y }
+			draggingRef.current = r.id
+			applyCard(r)
+		},
+		[applyCard]
+	)
+
 	const onDown = (e: ReactPointerEvent<HTMLDivElement>, r: Review) => {
 		if (!isInteractive(r)) return
 		sound.unlock() // browsers only allow audio after a user gesture
-		e.currentTarget.setPointerCapture(e.pointerId)
-		const o = offsetsRef.current[r.id] ?? { x: 0, y: 0 }
-		dragRef.current = { id: r.id, sx: e.clientX, sy: e.clientY, ox: o.x, oy: o.y, cx: e.clientX, cy: e.clientY }
-		draggingRef.current = r.id
-		applyCard(r)
+
+		if (e.pointerType === "touch") {
+			// phones / tablets: press and hold to pick the card up, otherwise the swipe scrolls the page
+			cancelPress()
+			const el = e.currentTarget
+			const pointerId = e.pointerId
+			const press: PressState = { id: r.id, x: e.clientX, y: e.clientY, timer: 0 }
+			press.timer = window.setTimeout(() => {
+				if (pressRef.current !== press) return
+				pressRef.current = null
+				if (!isInteractive(r)) return
+				if ("vibrate" in navigator) navigator.vibrate(12) // tiny "picked up" tick where supported
+				beginDrag(r, el, pointerId, press.x, press.y)
+			}, HOLD_MS)
+			pressRef.current = press
+			return
+		}
+
+		// mouse / pen: unchanged, drags immediately
+		beginDrag(r, e.currentTarget, e.pointerId, e.clientX, e.clientY)
 	}
 
 	const onMove = (e: ReactPointerEvent<HTMLDivElement>, r: Review) => {
+		const press = pressRef.current
+		if (press && press.id === r.id) {
+			// finger moved before the hold finished -> the user is scrolling, not dragging
+			if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > HOLD_SLOP) cancelPress()
+			return
+		}
 		const d = dragRef.current
 		if (!d || d.id !== r.id) return
 		d.cx = e.clientX
@@ -1307,8 +1389,10 @@ export default function Testimonials() {
 	}
 
 	const onUp = (e: ReactPointerEvent<HTMLDivElement>, r: Review) => {
+		cancelPress()
 		const d = dragRef.current
 		if (!d || d.id !== r.id) return
+		sound.unlock() // iOS only unlocks audio on release, so unlock again here
 		if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
 		cancelAnimationFrame(dragRaf.current)
 		dragRaf.current = 0
@@ -1335,6 +1419,8 @@ export default function Testimonials() {
 		? `${dismissedCount} review${dismissedCount > 1 ? "s" : ""} swallowed – scroll back to the top to bring them back`
 		: hot
 		? "Release to feed it to the galaxy"
+		: coarse
+		? "Press & hold a review, then drag it into the galaxy • Scroll up to send them all back"
 		: "Drag a review into the galaxy to dismiss it • Scroll up to send them all back"
 
 	return (
@@ -1401,6 +1487,10 @@ export default function Testimonials() {
 						onPointerMove={(e) => onMove(e, r)}
 						onPointerUp={(e) => onUp(e, r)}
 						onPointerCancel={(e) => onUp(e, r)}
+						onContextMenu={(e) => {
+							// Android long-press menu would fight the press-and-hold drag (touch only)
+							if (coarseRef.current) e.preventDefault()
+						}}
 						style={{
 							width: `min(${cardW}px, ${compact ? 66 : 90}vw)`,
 							transform: "scale(0.15)",

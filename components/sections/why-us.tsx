@@ -11,6 +11,11 @@
  * - "lite" mode (weak device, save-data, reduced motion, or dropped frames while scrolling)
  *   means simpler people, no filters, no ambient motion
  * - no layout reads while scrolling; ambient animation pauses while scrolling or when the tab is hidden
+ *
+ * Touch / phone pass:
+ * - portrait phones get a shorter scroll track (SECTION_HEIGHT_VH_MOBILE)
+ * - touch screens: no SVG-internal animation (it repaints the whole svg every frame), no tap-to-flip,
+ *   no text selection / long-press menu while swiping the book
  */
 
 import {
@@ -160,6 +165,8 @@ const REASONS: Reason[] = [
 /* ───────── constants + helpers ───────── */
 
 const SECTION_HEIGHT_VH = 820;
+// portrait phones: a swipe covers far more of the track than a wheel notch, so the track is shorter (~80vh per reason)
+const SECTION_HEIGHT_VH_MOBILE = 640;
 const START = 0.06; // scroll progress where reason 1 begins
 const END = 0.96; // scroll progress where reason 6 ends
 const FLIP_MS = 1000;
@@ -1474,6 +1481,7 @@ const Book = memo(function Book({
 	ph,
 	pages,
 	lite,
+	touchUi,
 	onFlip,
 	onState,
 	setRef,
@@ -1482,13 +1490,15 @@ const Book = memo(function Book({
 	ph: number;
 	pages: ReactElement[];
 	lite: boolean;
+	/** touch screen: no tap-to-flip (a tap while scrolling would flip + jump the page), no hover page corners */
+	touchUi: boolean;
 	onFlip: (e: { data: number }) => void;
 	onState: (e: { data: string }) => void;
 	setRef: (r: unknown) => void;
 }) {
 	return (
 		<HTMLFlipBook
-			key={`${pw}x${ph}${lite ? "l" : "f"}`}
+			key={`${pw}x${ph}${lite ? "l" : "f"}${touchUi ? "t" : ""}`}
 			ref={setRef}
 			width={pw}
 			height={ph}
@@ -1508,8 +1518,8 @@ const Book = memo(function Book({
 			clickEventForward
 			useMouseEvents
 			swipeDistance={30}
-			showPageCorners={!lite}
-			disableFlipByClick={false}
+			showPageCorners={!lite && !touchUi}
+			disableFlipByClick={touchUi}
 			startPage={0}
 			className="wwu-flip"
 			style={NO_STYLE}
@@ -1534,6 +1544,7 @@ export default function WhyWorkWithUs() {
 	const [live, setLive] = useState(false); // near the viewport and tab visible: animations run
 	const [armed, setArmed] = useState(false); // scene + book are mounted (section is ~2 screens away)
 	const [lite, setLite] = useState(false);
+	const [coarse, setCoarse] = useState(false); // touch screen (no hover, finger swipes)
 
 	const liveRef = useRef(false);
 	const liteRef = useRef(false);
@@ -1586,6 +1597,7 @@ export default function WhyWorkWithUs() {
 
 		setView({ w: innerWidth, h: innerHeight });
 		setLite(weak);
+		setCoarse(!!matchMedia?.("(pointer: coarse)").matches);
 
 		addEventListener("resize", onResize);
 		return () => {
@@ -1883,14 +1895,12 @@ export default function WhyWorkWithUs() {
 			ref={sectionRef}
 			id="why-us"
 			className={`wwu ${mobile ? "wwu-m" : ""} ${live ? "live" : ""} ${lite ? "wwu-lite" : ""}`}
-			style={{ height: `${SECTION_HEIGHT_VH}vh` }}
+			style={{ height: `${mobile ? SECTION_HEIGHT_VH_MOBILE : SECTION_HEIGHT_VH}vh` }}
 		>
 			<style>{CSS}</style>
 
 			<div className="wwu-sticky" ref={stickyRef}>
-	<SpaceBackdrop lite={lite} />
-
-		
+				<SpaceBackdrop lite={lite} />
 
 				{armed && (
 					<LiteCtx.Provider value={lite}>
@@ -1944,7 +1954,7 @@ export default function WhyWorkWithUs() {
 							<div className="wwu-slide" style={{ transform: `translateX(${phase < 2 ? -pw / 2 : 0}px)` }}>
 								<div className="wwu-float">
 									<div className="wwu-tilt">
-										<Book pw={pw} ph={ph} pages={pages} lite={lite} onFlip={onFlip} onState={onState} setRef={setBookRef} />
+										<Book pw={pw} ph={ph} pages={pages} lite={lite} touchUi={coarse} onFlip={onFlip} onState={onState} setRef={setBookRef} />
 									</div>
 								</div>
 							</div>
@@ -2147,6 +2157,15 @@ const CSS = `
 .wwu-lite .wwu-pc h3.ch{color:#9cc4ff}
 .wwu-lite .wwu-badge,.wwu-lite .wwu-ribbon,.wwu-lite .wwu-curl,.wwu-lite .wwu-pc li .n,.wwu-lite .wwu-pc .orn,.wwu-lite .wwu-cta,.wwu-lite .wwu-lab.on{box-shadow:none}
 .wwu-lite .wwu-head h2 span{background:none;-webkit-text-fill-color:currentColor;color:#aebbd6}
+
+/* touch screens (phones + tablets, any orientation). Desktop with a mouse never matches this block. */
+@media (pointer:coarse){
+  /* animating anything INSIDE an svg repaints the whole svg every frame: the star pulse, the dashed ring,
+     the active person's nod / typing hands / blink. The highlight itself (opacity + scale on the svg box) stays. */
+  .wwu-person .wwu-headg,.wwu-person .wwu-hand,.wwu-person .wwu-eyes,.wwu-starfx,.wwu-ring{animation:none!important}
+  /* swiping the book must not select text or open the iOS long-press menu */
+  .wwu-flip{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+}
 
 @media (prefers-reduced-motion:reduce){
   .wwu-star,.wwu-float,.wwu-person.on .wwu-headg,.wwu-person.on .wwu-hand,.wwu-starfx,.wwu-ring{animation:none}

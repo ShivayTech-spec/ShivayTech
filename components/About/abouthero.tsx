@@ -52,12 +52,16 @@ export default function AboutHero() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const mq = window.matchMedia("(max-width: 980px)");
+    let lite = mq.matches; // lighter rendering on phones / tablets
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, lite ? 1.5 : 2);
     let w = 0;
     let h = 0;
+    let lastW = 0;
     let raf = 0;
-    let visible = true;
+    let lastT = 0;
+    let visible = false;
     let last = window.scrollY;
     let vel = 0;
 
@@ -65,13 +69,17 @@ export default function AboutHero() {
     let stars: Star[] = [];
 
     const resize = () => {
+      lite = mq.matches;
       const rect = canvas.getBoundingClientRect();
+      // mobile browser bars show/hide fire resize while scrolling - ignore height-only changes
+      if (lite && lastW && Math.abs(rect.width - lastW) < 1) return;
+      lastW = rect.width;
       w = rect.width;
       h = rect.height;
       canvas.width = w * dpr;
       canvas.height = h * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const count = Math.floor((w * h) / 5200);
+      const count = Math.floor((w * h) / (lite ? 9000 : 5200));
       stars = Array.from({ length: count }, () => {
         const blue = Math.random() < 0.22;
         return {
@@ -86,19 +94,19 @@ export default function AboutHero() {
       });
     };
 
-    const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting), { threshold: 0 });
-    io.observe(root);
-
-    const draw = () => {
+    const draw = (t: number) => {
       raf = requestAnimationFrame(draw);
-      if (!visible) return;
+      if (lite && t - lastT < 32) return; // cap at ~30fps on mobile
+      lastT = t;
+
       const dy = window.scrollY - last;
       last = window.scrollY;
       vel += (dy - vel) * 0.18;
+      const k = lite ? 2 : 1;
 
       ctx.clearRect(0, 0, w, h);
       for (const st of stars) {
-        st.a += st.s;
+        st.a += st.s * k;
         if (!reduce) {
           st.y -= vel * st.z * 0.5;
           if (st.y < -80) st.y = h + 80;
@@ -115,28 +123,54 @@ export default function AboutHero() {
           ctx.lineTo(st.x, st.y + len);
           ctx.stroke();
         } else {
-          if (st.blue) {
+          if (st.blue && !lite) {
             ctx.shadowBlur = 12;
             ctx.shadowColor = "rgba(40,140,255,0.9)";
-          } else {
+          } else if (!lite) {
             ctx.shadowBlur = 0;
           }
           ctx.fillStyle = col;
           ctx.beginPath();
-          ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+          ctx.arc(st.x, st.y, st.blue && lite ? st.r * 1.25 : st.r, 0, Math.PI * 2);
           ctx.fill();
-          ctx.shadowBlur = 0;
+          if (!lite) ctx.shadowBlur = 0;
         }
       }
     };
 
+    const start = () => {
+      if (raf) return;
+      last = window.scrollY;
+      vel = 0;
+      raf = requestAnimationFrame(draw);
+    };
+    const stop = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+    };
+
+    const io = new IntersectionObserver(
+      ([e]) => {
+        visible = e.isIntersecting;
+        if (visible && !document.hidden) start();
+        else stop();
+      },
+      { threshold: 0 }
+    );
+    const onVis = () => {
+      if (document.hidden) stop();
+      else if (visible) start();
+    };
+
     resize();
-    draw();
-    window.addEventListener("resize", resize);
+    io.observe(root);
+    window.addEventListener("resize", resize, { passive: true });
+    document.addEventListener("visibilitychange", onVis);
     return () => {
-      cancelAnimationFrame(raf);
+      stop();
       io.disconnect();
       window.removeEventListener("resize", resize);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, []);
 
@@ -151,33 +185,74 @@ export default function AboutHero() {
       if (sliderRef.current) sliderRef.current.value = "0";
     }
 
-    let visible = true;
-    const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting), { threshold: 0 });
-    io.observe(root);
-
+    let visible = false;
     let angle = 0;
     let cur = dpsFor(speedRef.current);
     let last = performance.now();
     let raf = 0;
+    let lastB = "";
+    let lastI = "";
+    let holoOn = false;
 
     const loop = (t: number) => {
+      raf = requestAnimationFrame(loop);
       const dt = Math.min((t - last) / 1000, 0.05);
       last = t;
-      if (visible) {
-        const target = dpsFor(speedRef.current);
-        cur += (target - cur) * Math.min(1, dt * 2.2);
+
+      const target = dpsFor(speedRef.current);
+      cur += (target - cur) * Math.min(1, dt * 2.2);
+      if (cur > 0.01) {
         angle = (angle + cur * dt) % 360;
         spin.style.transform = `rotateY(${angle}deg)`;
-        root.style.setProperty("--blur", clamp((cur - 300) / 600, 0, 1).toFixed(3));
-        root.style.setProperty("--illu", clamp((cur - 700) / 500, 0, 1).toFixed(3));
       }
+
+      const b = clamp((cur - 300) / 600, 0, 1).toFixed(3);
+      if (b !== lastB) {
+        lastB = b;
+        root.style.setProperty("--blur", b);
+      }
+      const il = clamp((cur - 700) / 500, 0, 1).toFixed(3);
+      if (il !== lastI) {
+        lastI = il;
+        root.style.setProperty("--illu", il);
+        const on = il !== "0.000";
+        if (on !== holoOn) {
+          holoOn = on;
+          if (on) root.setAttribute("data-holo", "1");
+          else root.removeAttribute("data-holo");
+        }
+      }
+    };
+
+    const start = () => {
+      if (raf) return;
+      last = performance.now();
       raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
+    const stop = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+    };
+
+    const io = new IntersectionObserver(
+      ([e]) => {
+        visible = e.isIntersecting;
+        if (visible && !document.hidden) start();
+        else stop();
+      },
+      { threshold: 0 }
+    );
+    const onVis = () => {
+      if (document.hidden) stop();
+      else if (visible) start();
+    };
+    io.observe(root);
+    document.addEventListener("visibilitychange", onVis);
 
     return () => {
-      cancelAnimationFrame(raf);
+      stop();
       io.disconnect();
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, []);
 
@@ -251,7 +326,7 @@ export default function AboutHero() {
                       >
                         {ILLUSION_IMAGE ? (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={ILLUSION_IMAGE} alt="" />
+                          <img src={ILLUSION_IMAGE} alt="" loading="lazy" decoding="async" />
                         ) : (
                           <svg viewBox="0 0 200 200">
                             <path d={HOLO_STAR} fill="url(#abt-hg)" stroke="#a6ecff" strokeWidth="1.3" strokeLinejoin="round" />
@@ -315,6 +390,9 @@ export default function AboutHero() {
                               src={image}
                               alt=""
                               className="abt-slab__img"
+                              loading="lazy"
+                              decoding="async"
+                              draggable={false}
                               onError={(e) => (e.currentTarget.style.display = "none")}
                             />
                             <span className="abt-slab__shade" />
@@ -374,9 +452,15 @@ const css = `
     radial-gradient(60% 40% at 30% 92%, rgba(43,140,255,.07), transparent 70%),
     linear-gradient(180deg,#000,var(--bg-1) 55%,#000);
   isolation:isolate;
+  -webkit-tap-highlight-color:transparent;
+  -webkit-text-size-adjust:100%;
+  text-size-adjust:100%;
 }
 .abt *,.abt *::before,.abt *::after{box-sizing:border-box}
-.abt__stars{position:absolute;inset:0;width:100%;height:100%;z-index:-2}
+.abt__stars{position:absolute;inset:0;width:100%;height:100%;z-index:-2;pointer-events:none}
+
+/* hologram is fully transparent until high spin speed, so skip rendering it completely */
+.abt:not([data-holo]) .abt-holo{display:none}
 
 .abt__inner{
   position:relative;z-index:2;
@@ -402,6 +486,7 @@ const css = `
   background:linear-gradient(180deg,#ffffff 10%,#b9c9e2 55%,#8196b6 100%);
   -webkit-background-clip:text;background-clip:text;color:transparent;
   filter:drop-shadow(0 0 22px rgba(43,140,255,.25));
+  overflow-wrap:anywhere;
 }
 .abt__text{
   max-width:560px;margin:0 0 28px;
@@ -536,6 +621,7 @@ const css = `
 .abt-slab__img{
   position:absolute;left:6px;top:6px;width:calc(100% - 12px);height:calc(100% - 12px);
   object-fit:cover;border-radius:14px;display:block;
+  -webkit-user-drag:none;user-select:none;
 }
 .abt-slab__shade{
   position:absolute;left:6px;top:6px;width:calc(100% - 12px);height:calc(100% - 12px);border-radius:14px;
@@ -570,6 +656,7 @@ const css = `
 .abt-speed__label{font-size:.7rem;font-weight:700;color:var(--blue-soft);letter-spacing:.02em}
 .abt-speed input[type=range]{
   -webkit-appearance:none;appearance:none;width:96px;height:14px;margin:0;background:transparent;cursor:pointer;
+  touch-action:pan-y;
 }
 .abt-speed input[type=range]::-webkit-slider-runnable-track{height:3px;border-radius:3px;background:linear-gradient(90deg,#1d5fd0,#7bbcff);box-shadow:0 0 8px rgba(43,140,255,.7)}
 .abt-speed input[type=range]::-moz-range-track{height:3px;border-radius:3px;background:linear-gradient(90deg,#1d5fd0,#7bbcff);box-shadow:0 0 8px rgba(43,140,255,.7)}
@@ -583,14 +670,146 @@ const css = `
 }
 .abt-speed input[type=range]:focus-visible{outline:2px solid var(--blue-soft);outline-offset:4px;border-radius:4px}
 
-/* ---------- responsive ---------- */
+/* ====================================================================
+   RESPONSIVE + MOBILE PERFORMANCE  (desktop > 980px is untouched)
+   ==================================================================== */
+
+/* tablets & phones */
 @media (max-width:980px){
-  .abt__inner{grid-template-columns:1fr;padding-top:88px}
-  .abt__stage{order:-1;height:380px;min-height:380px;transform:scale(.72);margin:-30px 0 -40px}
+  .abt{
+    --s:.72;
+    touch-action:pan-y;
+    overscroll-behavior:auto;
+  }
+  @supports (min-height:100svh){
+    .abt{min-height:100svh}
+  }
+
+  .abt__inner{
+    grid-template-columns:1fr;
+    padding-top:88px;
+    padding-bottom:88px;
+    gap:8px;
+  }
+
+  /* stage scales with --s, layout height follows the scale so no dead space */
+  .abt__stage{
+    order:-1;
+    min-height:0;
+    height:calc(560px * var(--s));
+    transform:scale(var(--s));
+    transform-origin:50% 50%;
+    margin:0;
+    contain:none;
+  }
+
+  /* ---- remove heavy GPU work ---- */
+  .abt__pill,
+  .abt-speed,
+  .abt-slab{
+    -webkit-backdrop-filter:none;
+    backdrop-filter:none;
+  }
+  .abt__pill{background:rgba(10,24,60,.7);box-shadow:0 0 12px rgba(43,140,255,.3)}
+  .abt-speed{background:rgba(8,18,48,.85);box-shadow:0 0 10px rgba(43,140,255,.25)}
+  .abt__title{filter:none}
+  .abt-fx{filter:none}
+  .abt-slab{
+    background:linear-gradient(160deg,rgba(60,120,210,.45),rgba(14,36,100,.6) 45%,rgba(6,14,40,.88));
+    box-shadow:0 0 14px rgba(43,140,255,.45), inset 0 0 14px rgba(43,140,255,.2);
+    backface-visibility:hidden;
+    -webkit-backface-visibility:hidden;
+  }
+  .abt-ring__spin{will-change:transform}
+  .abt-core{
+    animation:none;
+    box-shadow:0 0 36px rgba(43,140,255,.7), 0 0 70px rgba(43,140,255,.35), inset 0 0 30px rgba(120,190,255,.35);
+  }
+  .abt-core__star{filter:none}
+  .abt-slab__dot{box-shadow:0 0 8px 2px rgba(90,175,255,.85)}
+  .abt-slab__label{text-shadow:none}
+
+  /* lighter hologram */
+  .abt-holo{animation:none}
+  .abt-holo__fx{
+    animation:none;
+    filter:drop-shadow(0 0 10px rgba(70,170,255,.85));
+  }
+  .abt-holo__beam{filter:none}
+  .abt-holo__layer:nth-child(even){display:none}
+  .abt-holo__particles span:nth-child(n+8){display:none}
+  .abt-holo__rings i:nth-child(3){display:none}
+  .abt-holo__label strong{text-shadow:0 0 10px rgba(80,190,255,.9)}
+
+  /* touch devices: no sticky hover states */
+  .abt-btn{transition:none}
 }
-@media (max-width:520px){
-  .abt__stage{transform:scale(.52);height:320px;min-height:320px;margin:-40px 0 -60px}
+
+@media (max-width:980px) and (hover:none){
+  .abt-btn--outline:hover,
+  .abt-btn--solid:hover{transform:none}
+  .abt-btn:active{transform:scale(.97)}
 }
+
+/* large phones / small tablets */
+@media (max-width:760px){
+  .abt{--s:.6}
+  .abt__inner{padding-left:18px;padding-right:18px}
+  .abt__title{font-size:clamp(1.8rem,7vw,2.3rem);margin:18px 0 14px;max-width:100%}
+  .abt__text{max-width:100%;margin-bottom:24px}
+}
+
+/* phones */
+@media (max-width:600px){
+  .abt{--s:.5}
+  .abt__pill{padding:8px 16px;font-size:.78rem}
+  .abt__actions{gap:12px}
+  .abt-btn{
+    flex:1 1 auto;
+    min-width:0;
+    min-height:48px;
+    padding:14px 22px;
+    font-size:.92rem;
+  }
+  .abt-speed{
+    right:50%;
+    transform:translateX(50%);
+    bottom:calc(14px + env(safe-area-inset-bottom, 0px));
+    padding:8px 16px;
+    gap:10px;
+  }
+  .abt-speed__label{font-size:.78rem}
+  .abt-speed input[type=range]{width:150px;height:28px}
+  .abt-speed input[type=range]::-webkit-slider-thumb{width:22px;height:22px;margin-top:-9.5px}
+  .abt-speed input[type=range]::-moz-range-thumb{width:20px;height:20px}
+  .abt-speed input[type=range]::-webkit-slider-runnable-track{height:4px}
+  .abt-speed input[type=range]::-moz-range-track{height:4px}
+}
+
+@media (max-width:480px){
+  .abt{--s:.44}
+  .abt__inner{padding-top:80px;padding-left:16px;padding-right:16px}
+  .abt__title{font-size:clamp(1.65rem,8vw,2rem)}
+  .abt__text{font-size:.95rem;line-height:1.65}
+}
+
+@media (max-width:400px){
+  .abt{--s:.4}
+  .abt__title{font-size:1.65rem}
+}
+
+@media (max-width:340px){
+  .abt{--s:.36}
+  .abt-btn{padding:13px 16px;font-size:.88rem}
+  .abt-speed input[type=range]{width:120px}
+}
+
+/* short landscape phones */
+@media (max-width:980px) and (orientation:landscape) and (max-height:520px){
+  .abt{min-height:auto}
+  .abt__inner{padding-top:72px;padding-bottom:84px}
+}
+
 @media (prefers-reduced-motion:reduce){
   .abt-core,.abt-holo,.abt-holo__fx,.abt-holo__float,.abt-holo__spin,.abt-holo__rings i,.abt-holo__particles span{animation:none}
 }

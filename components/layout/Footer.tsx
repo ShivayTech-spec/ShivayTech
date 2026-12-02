@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -18,6 +19,21 @@ import { Manrope, Allura, Space_Grotesk } from 'next/font/google';
 const sans = Manrope({ subsets: ['latin'], weight: ['400', '500', '600', '700'], display: 'swap' });
 const head = Space_Grotesk({ subsets: ['latin'], weight: ['500', '600', '700'], display: 'swap' });
 const script = Allura({ subsets: ['latin'], weight: '400', display: 'swap' });
+
+/* Mobile breakpoint used by JS (must match the CSS @media (max-width:768px) block) */
+const MOBILE_Q = '(max-width: 768px)';
+
+function useIsMobile() {
+  const [m, setM] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia(MOBILE_Q);
+    const f = () => setM(mq.matches);
+    f();
+    mq.addEventListener('change', f);
+    return () => mq.removeEventListener('change', f);
+  }, []);
+  return m;
+}
 
 /*
   Background image API
@@ -189,14 +205,16 @@ const CSS = `.sk-edge{filter:drop-shadow(0 0 5px rgba(47,139,255,.9))}
 .sx-up:hover .sx-rk{translate:0 -3px}
 .sx-up.is-launching .sx-rk{opacity:0}
 .sx-flame{transform-origin:20px 56px;animation:sxFlame .12s ease-in-out infinite alternate}
-.sx-fly{position:fixed;z-index:9999;width:30px;pointer-events:none;animation:sxLaunch 1.4s cubic-bezier(.55,0,.85,.45) forwards}
+.sx-fly{position:fixed;z-index:9999;width:30px;pointer-events:none;will-change:translate;animation:sxLaunch 1.4s cubic-bezier(.55,0,.85,.45) forwards}
 .sx-fly svg{display:block;width:100%;height:auto;overflow:visible}
 .sx-fly::after{content:"";position:absolute;left:50%;top:100%;width:10px;height:150px;translate:-50% 0;border-radius:50%;filter:blur(4px);background:linear-gradient(to bottom,rgba(150,200,255,.55),rgba(150,200,255,0))}
 
-/* hover on Get a Quote ignites the rocket on the launch pad */
+/* hover on Get a Quote ignites the rocket on the launch pad (mouse devices only) */
 .sk-fire{opacity:0;transform-box:fill-box;transform-origin:50% 0;transition:opacity .25s}
-.sx:has(.sx-cta:hover) .sk-fire{opacity:1;animation:skFlame .1s ease-in-out infinite alternate}
-.sx:has(.sx-cta:hover) .sk-rocket{animation:skRumble .09s linear infinite}
+@media (hover:hover){
+  .sx:has(.sx-cta:hover) .sk-fire{opacity:1;animation:skFlame .1s ease-in-out infinite alternate}
+  .sx:has(.sx-cta:hover) .sk-rocket{animation:skRumble .09s linear infinite}
+}
 
 /* reveal: each part enters its own way when the footer scrolls in */
 .sx.armed:not(.in) .rv{opacity:0}
@@ -245,6 +263,9 @@ const CSS = `.sk-edge{filter:drop-shadow(0 0 5px rgba(47,139,255,.9))}
 @keyframes skFlame{from{scale:1 .8}to{scale:1.1 1.25}}
 @keyframes skRumble{0%{transform:translate(0,0)}25%{transform:translate(.6px,-.5px)}50%{transform:translate(-.6px,.4px)}75%{transform:translate(.5px,.5px)}100%{transform:translate(0,0)}}
 
+/* pause every loop while the footer is off-screen (no visual change, saves CPU/GPU) */
+.sx[data-vis="0"] *,.sx[data-vis="0"] *::before,.sx[data-vis="0"] *::after{animation-play-state:paused!important}
+
 @media (max-width:1100px){
   .sx-panel{grid-template-columns:1fr 1fr}
   .sx-col+.sx-col::before{display:none}
@@ -259,6 +280,72 @@ const CSS = `.sk-edge{filter:drop-shadow(0 0 5px rgba(47,139,255,.9))}
   .sx-mid::before,.sx-mid::after{display:none}
   .sx-right{flex-direction:column}
   .sx-news{padding:24px}
+}
+
+/* ============ MOBILE ONLY (desktop untouched) ============ */
+@media (max-width:768px){
+  .sx{touch-action:pan-y pinch-zoom;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;overflow-x:clip}
+  .sx-sky{height:clamp(150px,42vw,230px)}
+  .sx-wrap{width:min(1240px,calc(100% - 32px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)))}
+  .sx-logo{height:40px}
+  .sx-hero{gap:28px;padding:24px 0 36px}
+  .sx-eyebrow{flex-wrap:wrap;gap:10px;font-size:11px;letter-spacing:.24em}
+  .sx-eyebrow i{width:40px}
+  .sx-title{margin:12px 0 14px!important;font-size:clamp(36px,12.5vw,64px)}
+  .sx-lead{max-width:none;font-size:16px}
+  .sx-actions{gap:18px 20px;margin-top:24px}
+  .sx-cta{padding:15px 26px;font-size:15px;min-height:48px}
+  .sx-watch .play{width:52px;height:52px}
+
+  /* heavy effects off: blur backdrops, animated gradients, filters */
+  .sx-news{padding:22px;border-radius:20px;background:rgba(6,14,34,.88);backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 0 24px rgba(47,139,255,.14)}
+  .sx-news::before{animation:none}
+  .sx-news h3{font-size:clamp(22px,6.4vw,28px)}
+  .sx-form{margin:18px 0 20px}
+  .sx-form input{font-size:16px;padding:15px 16px}
+  .sx-form button{width:60px}
+  .sx-form button .arr{animation:none}
+  .sx-social{gap:10px}
+  .sx-title .l2{animation:none;background-position:0 0}
+  .sx-ticker{background:rgba(4,10,26,.82);backdrop-filter:none;-webkit-backdrop-filter:none}
+  .sx-track{animation-duration:34s;will-change:translate}
+  .sx-tk{gap:20px;padding:13px 10px 13px 0;margin-right:10px;font-size:12px;letter-spacing:.12em}
+  .sx-tk svg{animation:none}
+  .sx-panel{margin-top:32px;border-radius:20px;background:rgba(5,12,30,.86);backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 0 24px rgba(47,139,255,.1)}
+  .sx-col{padding:24px 20px 20px}
+  .sx-head{margin-bottom:10px!important;font-size:12px;letter-spacing:.26em}
+  .sx-link{min-height:48px;padding:14px 0}
+  .sx-link:hover{padding-left:0}
+  .sx-ct li{padding:8px 0}
+  .sx-ct .sx-ico{width:44px;height:44px}
+  .sx-script{filter:none}
+  .sx-bottom{margin-top:24px;gap:14px 20px;padding:22px 0 calc(28px + env(safe-area-inset-bottom,0px))}
+  .sx-mid{justify-content:center;font-size:11px;letter-spacing:.16em;text-align:center}
+  .sx-legal{justify-content:center;gap:2px 18px}
+  .sx-legal a{padding:10px 2px}
+  .sx-fly::after{filter:none}
+
+  /* skyline: freeze the many tiny SVG loops, keep the wheel + UFO + blinks */
+  .sx-l1,.sx-l2{translate:none}
+  .sk-edge,.sk-moon{filter:none}
+  .sk-star{animation:none;opacity:.8}
+  .sk-win{animation:none;opacity:.7}
+  .sk-glow{animation:none;filter:none}
+  .sk-float,.sk-drive,.sk-wave,.sk-arm,.sk-spin,.sk-neon{animation:none}
+  .sk-steam{display:none}
+
+  /* idle icon loops off on mobile */
+  .sx .i-bounce,.sx .i-wob,.sx .i-float,.sx .i-pulse,.sx .i-pulse2,.sx .i-shake,.sx .i-sway,.sx .i-ring,.sx .i-tick,.sx .i-spin,.sx .i-glow{animation:none!important}
+
+  /* per-element scroll reveal: each block animates when IT reaches the screen */
+  .sx[data-mob].armed .rv:not(.is-in){opacity:0;animation:none}
+  .sx[data-mob] .rv.is-in{animation:var(--a,sxUp) .6s calc(var(--d,0s) * .3) cubic-bezier(.2,.8,.2,1) both}
+  .sx[data-mob] .rv-blur{--a:sxUp}
+}
+@media (max-width:380px){
+  .sx-col{padding:22px 16px 18px}
+  .sx-news{padding:20px 16px}
+  .sx-cta{padding:14px 22px}
 }
 @media (prefers-reduced-motion:reduce){.sx *,.sx *::before,.sx *::after{animation:none!important;transition:none!important}}
 `;
@@ -287,14 +374,17 @@ const Rocket = ({ className }: { className?: string }) => (
 );
 
 /* Twinkling stars, the ST planet's horizon with city lights, and the odd shooting star */
-function SpaceBackdrop() {
+const SpaceBackdrop = memo(function SpaceBackdrop({ mobile }: { mobile: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const el = host.current!, canvas = cv.current!, ctx = canvas.getContext('2d');
+    const el = host.current!, canvas = cv.current!;
+    const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const mob = window.matchMedia(MOBILE_Q).matches;
+    const frameGap = mob ? 1000 / 30 : 0; // 30fps cap on phones
     type Star = { u: number; v: number; r: number; ph: number; sp: number; c: string; big: boolean };
     type Light = { u: number; d: number; ph: number; s: number; c: string };
     let w = 0, h = 0, cx = 0, cy = 0, R = 0;
@@ -304,14 +394,17 @@ function SpaceBackdrop() {
     const tints = ['#ffffff', '#ffe6c8', '#bcd6ff'];
 
     const build = () => {
-      const n = Math.min(220, Math.max(60, Math.round((w * h) / 14000)));
+      const n = mob
+        ? Math.min(90, Math.max(40, Math.round((w * h) / 26000)))
+        : Math.min(220, Math.max(60, Math.round((w * h) / 14000)));
       stars = Array.from({ length: n }, () => ({
         u: Math.random(), v: Math.random() * 0.92, r: 0.5 + Math.random() * 0.9,
         ph: Math.random() * 6.28, sp: 0.8 + Math.random() * 2.2, c: tints[Math.floor(Math.random() * 3)], big: Math.random() < 0.1,
       }));
       lights = [];
-      for (let k = 0; k < 16; k++) {
-        const cu = Math.random(), cd = Math.random(), count = 14 + Math.floor(Math.random() * 30);
+      const clusters = mob ? 7 : 16;
+      for (let k = 0; k < clusters; k++) {
+        const cu = Math.random(), cd = Math.random(), count = mob ? 10 + Math.floor(Math.random() * 14) : 14 + Math.floor(Math.random() * 30);
         for (let i = 0; i < count; i++) {
           const g = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.06;
           lights.push({ u: cu + g(), d: Math.min(1, Math.max(0, cd + g() * 2)), ph: Math.random() * 6.28, s: 1 + Math.random() * 2, c: Math.random() < 0.8 ? '255,200,120' : '190,225,255' });
@@ -320,7 +413,7 @@ function SpaceBackdrop() {
     };
 
     const resize = () => {
-      const r = el.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const r = el.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, mob ? 1 : 2);
       if (Math.abs(r.width - w) < 1 && Math.abs(r.height - h) < 1) return;
       w = r.width; h = r.height;
       canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
@@ -393,18 +486,28 @@ function SpaceBackdrop() {
       }
       ctx.restore();
 
-      // bright rim
+      // bright rim (shadowBlur is very slow on phones, so fake the glow with a wide faint stroke)
       const rg = ctx.createLinearGradient(0, 0, w, 0);
       rg.addColorStop(0, 'rgba(170,215,255,0)'); rg.addColorStop(0.5, 'rgba(170,215,255,.95)'); rg.addColorStop(1, 'rgba(170,215,255,0)');
-      ctx.strokeStyle = rg; ctx.lineWidth = 2; ctx.shadowColor = 'rgba(90,170,255,.9)'; ctx.shadowBlur = 18;
-      ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.283); ctx.stroke();
-      ctx.shadowBlur = 0;
+      ctx.strokeStyle = rg;
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.283);
+      if (mob) {
+        ctx.globalAlpha = 0.25; ctx.lineWidth = 8; ctx.stroke();
+        ctx.globalAlpha = 1; ctx.lineWidth = 2; ctx.stroke();
+      } else {
+        ctx.lineWidth = 2; ctx.shadowColor = 'rgba(90,170,255,.9)'; ctx.shadowBlur = 18;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
     };
 
     const frame = (t: number) => {
       raf = requestAnimationFrame(frame);
-      const dt = Math.min(64, t - (last || t)); last = t;
-      draw(dt);
+      if (!last) last = t;
+      const gap = t - last;
+      if (gap < frameGap - 1) return;
+      last = t;
+      draw(Math.min(64, gap));
     };
     const start = () => { if (!raf && !reduce) { last = 0; raf = requestAnimationFrame(frame); } };
     const stop = () => { cancelAnimationFrame(raf); raf = 0; };
@@ -414,17 +517,21 @@ function SpaceBackdrop() {
     resize();
     const io = new IntersectionObserver(([e]) => (e.isIntersecting ? start() : stop()));
     io.observe(el);
-    if (reduce) window.addEventListener('scroll', () => draw(0), { passive: true });
+    const onScroll = () => draw(0);
+    if (reduce) window.addEventListener('scroll', onScroll, { passive: true });
 
-    return () => { stop(); ro.disconnect(); io.disconnect(); };
-  }, []);
+    return () => {
+      stop(); ro.disconnect(); io.disconnect();
+      if (reduce) window.removeEventListener('scroll', onScroll);
+    };
+  }, [mobile]);
 
   return (
     <div ref={host} aria-hidden="true" style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none', zIndex: 0 }}>
       <canvas ref={cv} style={{ width: '100%', height: '100%', display: 'block' }} />
     </div>
   );
-}
+});
 
 const SIL = '#040a1b';
 const GROUND_TOP =
@@ -748,6 +855,47 @@ const Star = () => (
   </svg>
 );
 
+/* Newsletter form keeps its own state so typing never re-renders the whole footer */
+const NewsForm = memo(function NewsForm({ onSubscribe }: { onSubscribe?: (email: string) => void }) {
+  const [mail, setMail] = useState('');
+  const [sent, setSent] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const submit = useCallback(
+    (e: FormEvent) => {
+      e.preventDefault();
+      const v = mail.trim();
+      if (!v) return;
+      onSubscribe?.(v);
+      setMail('');
+      setSent(true);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setSent(false), 3000);
+    },
+    [mail, onSubscribe],
+  );
+
+  return (
+    <form className="sx-form rv rv-clip" style={dl(1.3)} onSubmit={submit}>
+      <input
+        type="email"
+        inputMode="email"
+        autoComplete="email"
+        required
+        placeholder="Enter your email address"
+        value={mail}
+        onChange={(e) => setMail(e.target.value)}
+        aria-label="Email address"
+      />
+      <button type="submit" aria-label={sent ? 'Subscribed' : 'Subscribe'}>
+        {sent ? <Ico className="arr"><path d="m5 12.5 4.5 4.5L19 7.5" /></Ico> : <Arrow />}
+      </button>
+    </form>
+  );
+});
+
 const idleLeft = ['i-wob', 'i-pulse', 'i-spin', 'i-bounce'];
 const idleRight = ['i-float', 'i-sway', 'i-shake', 'i-pulse2'];
 const idleContact = ['i-float', 'i-ring', 'i-bounce', 'i-tick'];
@@ -771,22 +919,32 @@ const Footer = forwardRef<FooterHandle, FooterProps>(function Footer(
   const [bg, setBg] = useState<BgState>(null);
   const [logoFailed, setLogoFailed] = useState(false);
   const [year, setYear] = useState(2026);
-  const [mail, setMail] = useState('');
-  const [sent, setSent] = useState(false);
   const [launch, setLaunch] = useState<{ x: number; y: number } | null>(null);
   const [armed, setArmed] = useState(false);
   const [seen, setSeen] = useState(false);
+  const mobile = useIsMobile();
   const rootRef = useRef<HTMLElement>(null);
   const skyRef = useRef<HTMLDivElement>(null);
   const upRef = useRef<HTMLButtonElement>(null);
   const launchTimer = useRef<number | undefined>(undefined);
-  const sentTimer = useRef<number | undefined>(undefined);
   const objectUrl = useRef<string | null>(null);
 
   useEffect(() => setYear(new Date().getFullYear()), []);
-  useEffect(() => () => { window.clearTimeout(launchTimer.current); window.clearTimeout(sentTimer.current); }, []);
+  useEffect(() => () => window.clearTimeout(launchTimer.current), []);
 
-  // reveal when the footer scrolls into view
+  // pause every CSS loop while the footer is off-screen (data attribute, so React never overwrites it)
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      ([e]) => { el.dataset.vis = e.isIntersecting ? '1' : '0'; },
+      { rootMargin: '120px 0px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  // reveal: desktop = whole footer at once (unchanged), mobile = each block when it reaches the screen
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
@@ -795,6 +953,28 @@ const Footer = forwardRef<FooterHandle, FooterProps>(function Footer(
       return;
     }
     setArmed(true);
+
+    if (window.matchMedia(MOBILE_Q).matches) {
+      const items = Array.from(el.querySelectorAll<HTMLElement>('.rv'));
+      const io = new IntersectionObserver(
+        (entries) => {
+          for (const e of entries) {
+            if (e.isIntersecting) {
+              (e.target as HTMLElement).classList.add('is-in');
+              io.unobserve(e.target);
+            }
+          }
+        },
+        { threshold: 0.12, rootMargin: '0px 0px -5% 0px' },
+      );
+      items.forEach((n) => io.observe(n));
+      setSeen(true);
+      return () => {
+        io.disconnect();
+        items.forEach((n) => n.classList.remove('is-in'));
+      };
+    }
+
     const io = new IntersectionObserver(([e]) => {
       if (e.isIntersecting) {
         setSeen(true);
@@ -803,12 +983,13 @@ const Footer = forwardRef<FooterHandle, FooterProps>(function Footer(
     }, { threshold: 0.1 });
     io.observe(el);
     return () => io.disconnect();
-  }, []);
+  }, [mobile]);
 
-  // parallax for the skyline layers
+  // parallax for the skyline layers (desktop only: phones skip it entirely)
   useEffect(() => {
     const el = rootRef.current, sky = skyRef.current;
     if (!el || !sky || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (window.matchMedia(MOBILE_Q).matches) return;
     let raf = 0;
     const upd = () => {
       raf = 0;
@@ -817,10 +998,10 @@ const Footer = forwardRef<FooterHandle, FooterProps>(function Footer(
     };
     const on = () => { if (!raf) raf = requestAnimationFrame(upd); };
     window.addEventListener('scroll', on, { passive: true });
-    window.addEventListener('resize', on);
+    window.addEventListener('resize', on, { passive: true });
     upd();
     return () => { cancelAnimationFrame(raf); window.removeEventListener('scroll', on); window.removeEventListener('resize', on); };
-  }, []);
+  }, [mobile]);
 
   const revoke = () => {
     if (objectUrl.current) {
@@ -845,6 +1026,7 @@ const Footer = forwardRef<FooterHandle, FooterProps>(function Footer(
         url = objectUrl.current = URL.createObjectURL(src);
       }
       const probe = new Image();
+      probe.decoding = 'async';
       probe.onload = () => setBg({ url, ...opts });
       probe.onerror = () => console.warn('[Footer] Background image failed to load:', url);
       probe.src = url;
@@ -871,39 +1053,40 @@ const Footer = forwardRef<FooterHandle, FooterProps>(function Footer(
       } as CSSProperties)
     : undefined;
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const v = mail.trim();
-    if (!v) return;
-    onSubscribe?.(v);
-    setMail('');
-    setSent(true);
-    window.clearTimeout(sentTimer.current);
-    sentTimer.current = window.setTimeout(() => setSent(false), 3000);
-  };
-
-  const toTop = () => {
+  const toTop = useCallback(() => {
     const r = upRef.current?.getBoundingClientRect();
-    if (r && !launch) {
-      setLaunch({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-      launchTimer.current = window.setTimeout(() => setLaunch(null), 1500);
+    if (r) {
+      setLaunch((cur) => {
+        if (cur) return cur;
+        window.clearTimeout(launchTimer.current);
+        launchTimer.current = window.setTimeout(() => setLaunch(null), 1500);
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, []);
 
-  const contact = [
-    { icon: <Ico><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3.5 6.5 8.5 7 8.5-7" /></Ico>, node: <a href={`mailto:${email}`}>{email}</a> },
-    { icon: <Ico><path d="M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2Z" /></Ico>, node: <a href={`tel:${phone.replace(/\s/g, '')}`}>{phone}</a> },
-    { icon: <Ico><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z" /><circle cx="12" cy="10" r="2.5" /></Ico>, node: <span className="t">{location}</span> },
-    { icon: <Ico><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></Ico>, node: <span className="t">{hours}</span> },
-  ];
+  const contact = useMemo(
+    () => [
+      { icon: <Ico><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3.5 6.5 8.5 7 8.5-7" /></Ico>, node: <a href={`mailto:${email}`}>{email}</a> },
+      { icon: <Ico><path d="M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2Z" /></Ico>, node: <a href={`tel:${phone.replace(/\s/g, '')}`}>{phone}</a> },
+      { icon: <Ico><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z" /><circle cx="12" cy="10" r="2.5" /></Ico>, node: <span className="t">{location}</span> },
+      { icon: <Ico><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></Ico>, node: <span className="t">{hours}</span> },
+    ],
+    [email, phone, location, hours],
+  );
 
   return (
-    <footer ref={rootRef} className={`sx ${sans.className}${bg ? ' has-bg' : ''}${armed ? ' armed' : ''}${seen ? ' in' : ''}`} style={style}>
+    <footer
+      ref={rootRef}
+      className={`sx ${sans.className}${bg ? ' has-bg' : ''}${armed ? ' armed' : ''}${seen ? ' in' : ''}`}
+      style={style}
+      data-mob={mobile ? '' : undefined}
+    >
       <style>{CSS}</style>
       <div className="sx-bgimg" />
       <div className="sx-shade" />
-      <SpaceBackdrop />
+      <SpaceBackdrop mobile={mobile} />
 
       {/* illustrated space colony along the top edge */}
       <div className="sx-sky" ref={skyRef}>
@@ -917,7 +1100,7 @@ const Footer = forwardRef<FooterHandle, FooterProps>(function Footer(
               <span className={`sx-logo-fb ${head.className}`}>SHIVAYTECH</span>
             ) : (
               // eslint-disable-next-line @next/next/no-img-element
-              <img className="sx-logo" src={logoSrc} alt="ShivayTech Technology Solutions" onError={() => setLogoFailed(true)} />
+              <img className="sx-logo" src={logoSrc} alt="ShivayTech Technology Solutions" decoding="async" onError={() => setLogoFailed(true)} />
             )}
           </Link>
         </div>
@@ -958,12 +1141,7 @@ const Footer = forwardRef<FooterHandle, FooterProps>(function Footer(
               Get Insights That <span>Grow Your Business</span>
             </h3>
             <p className="sx-news-copy rv rv-up" style={dl(1.2)}>Tips, offers, and updates on web development, SEO, and digital marketing.</p>
-            <form className="sx-form rv rv-clip" style={dl(1.3)} onSubmit={submit}>
-              <input type="email" required placeholder="Enter your email address" value={mail} onChange={(e) => setMail(e.target.value)} aria-label="Email address" />
-              <button type="submit" aria-label={sent ? 'Subscribed' : 'Subscribe'}>
-                {sent ? <Ico className="arr"><path d="m5 12.5 4.5 4.5L19 7.5" /></Ico> : <Arrow />}
-              </button>
-            </form>
+            <NewsForm onSubscribe={onSubscribe} />
             <div className="sx-social">
               {socials.map((s, i) => (
                 <span key={s.label} className="rv rv-pop" style={dl(1.5 + i * 0.1)}>

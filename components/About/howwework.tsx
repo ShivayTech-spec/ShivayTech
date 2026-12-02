@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 
 /**
- * ShivayTech – How We Work  (v6: "Mission Control", human edition)
+ * ShivayTech – How We Work  (v7: "Mission Control", human edition, mobile-optimised)
  * Single file, CSS embedded. Drop into components/sections/HowWeWork.tsx and render <HowWeWork />.
  * All class names use the "hw" prefix so they can't clash with other sections.
  *
@@ -208,6 +208,7 @@ const NOTE_FREQ = [392, 440, 494, 523, 587, 659];
 const QUOTE_HREF = "#contact"; // change to your quote form anchor or page
 const WHATSAPP_HREF = "https://wa.me/910000000000"; // PLACEHOLDER: put your number here
 const SEG = ["#2b6fd6", "#3b86f0", "#4fa0ff", "#6fbaff", "#8fdcff"];
+const LITE_MQ = "(max-width: 1023.98px), (hover: none)"; // phones, tablets, touch devices
 
 const ICONS = {
   play: "M7 4 L19 12 L7 20 Z",
@@ -337,29 +338,50 @@ function useTyped(lines: string[], run: boolean, instant: boolean) {
   });
 }
 
+/* the typing state lives here, so each typed character re-renders only this tiny list and not the whole section */
+const MissionLog = memo(function MissionLog({ lines, run, instant }: { lines: string[]; run: boolean; instant: boolean }) {
+  const log = useTyped(lines, run, instant);
+  return (
+    <ul className="hw-log" aria-hidden="true">
+      {log.map((l, i) => (
+        <li key={i} className={l.typing ? "is-typing" : ""} style={l.text || l.typing ? undefined : { visibility: "hidden" }}>
+          {l.text || "\u00a0"}
+        </li>
+      ))}
+    </ul>
+  );
+});
+
 /* ============================== SKY ============================== */
-/* Sticky canvas the size of the viewport. Blue and white stars twinkle and stretch into streaks when you scroll fast. */
+/* Sticky canvas the size of the viewport. Blue and white stars twinkle and stretch into streaks when you scroll fast.
+   On phones: fewer stars, no glow blur, 30fps cap, ignores height-only resizes (browser bars) so scrolling never rebuilds it. */
 
 function Sky({ run, reduced }: { run: boolean; reduced: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const ctrl = useRef<{ start: () => void; stop: () => void } | null>(null);
+
   useEffect(() => {
     const cv = ref.current;
     const ctx = cv?.getContext("2d");
     if (!cv || !ctx) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const mq = window.matchMedia(LITE_MQ);
+    let lite = mq.matches;
+    const dpr = Math.min(window.devicePixelRatio || 1, lite ? 1.5 : 2);
     type Star = { x: number; y: number; z: number; r: number; a: number; s: number; blue: boolean };
     let stars: Star[] = [];
     let w = 0;
     let h = 0;
+    let lastW = 0;
+    let lastT = 0;
     let raf = 0;
     let last = window.scrollY;
     let vel = 0;
 
-    const paint = (animate: boolean) => {
+    const paint = (animate: boolean, k: number) => {
       ctx.clearRect(0, 0, w, h);
       for (const st of stars) {
         if (animate) {
-          st.a += st.s;
+          st.a += st.s * k;
           st.y -= vel * st.z * 0.5;
           if (st.y < -80) st.y = h + 80;
           if (st.y > h + 80) st.y = -80;
@@ -375,36 +397,45 @@ function Sky({ run, reduced }: { run: boolean; reduced: boolean }) {
           ctx.lineTo(st.x, st.y + len);
           ctx.stroke();
         } else {
-          if (st.blue) {
-            ctx.shadowBlur = 12;
-            ctx.shadowColor = "rgba(40,140,255,0.9)";
-          } else {
-            ctx.shadowBlur = 0;
+          if (!lite) {
+            if (st.blue) {
+              ctx.shadowBlur = 12;
+              ctx.shadowColor = "rgba(40,140,255,0.9)";
+            } else {
+              ctx.shadowBlur = 0;
+            }
           }
           ctx.fillStyle = col;
           ctx.beginPath();
-          ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+          ctx.arc(st.x, st.y, lite && st.blue ? st.r * 1.25 : st.r, 0, Math.PI * 2);
           ctx.fill();
-          ctx.shadowBlur = 0;
+          if (!lite) ctx.shadowBlur = 0;
         }
       }
     };
 
-    const frame = () => {
+    const frame = (t: number) => {
       raf = requestAnimationFrame(frame);
+      if (lite && t - lastT < 32) return; // ~30fps on phones
+      lastT = t;
       const dy = window.scrollY - last;
       last = window.scrollY;
       vel += (dy - vel) * 0.18;
-      paint(true);
+      paint(true, lite ? 2 : 1);
     };
 
     const resize = () => {
-      w = cv.clientWidth;
+      lite = mq.matches;
+      const nw = cv.clientWidth;
+      // mobile browser bars growing/shrinking while you scroll only change the height: ignore that
+      if (lite && lastW && Math.abs(nw - lastW) < 1) return;
+      lastW = nw;
+      w = nw;
       h = cv.clientHeight;
       cv.width = Math.round(w * dpr);
       cv.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const count = Math.floor((w * h) / 5200);
+      const count = Math.min(lite ? 110 : 100000, Math.floor((w * h) / (lite ? 10000 : 5200)));
       stars = Array.from({ length: count }, () => {
         const blue = Math.random() < 0.22;
         return {
@@ -417,27 +448,44 @@ function Sky({ run, reduced }: { run: boolean; reduced: boolean }) {
           blue,
         };
       });
-      paint(false);
+      paint(false, 1);
+    };
+
+    ctrl.current = {
+      start: () => {
+        if (raf || reduced) return;
+        last = window.scrollY;
+        vel = 0;
+        raf = requestAnimationFrame(frame);
+      },
+      stop: () => {
+        if (raf) cancelAnimationFrame(raf);
+        raf = 0;
+      },
     };
 
     const ro = new ResizeObserver(resize);
     ro.observe(cv);
     resize();
-    if (run && !reduced) {
-      last = window.scrollY;
-      raf = requestAnimationFrame(frame);
-    }
     return () => {
-      cancelAnimationFrame(raf);
+      ctrl.current?.stop();
+      ctrl.current = null;
       ro.disconnect();
     };
+  }, [reduced]);
+
+  // start / stop the loop without rebuilding the stars
+  useEffect(() => {
+    if (run && !reduced) ctrl.current?.start();
+    else ctrl.current?.stop();
   }, [run, reduced]);
+
   return <canvas ref={ref} />;
 }
 
 /* ============================== DIAL ============================== */
 
-function Dial({ stage }: { stage: number }) {
+const Dial = memo(function Dial({ stage }: { stage: number }) {
   return (
     <div className="hw-dial" aria-hidden="true">
       <svg viewBox="0 0 100 100">
@@ -455,7 +503,7 @@ function Dial({ stage }: { stage: number }) {
       <span>{pad(stage + 1)}</span>
     </div>
   );
-}
+});
 
 /* ============================== PROJECT WINDOW ============================== */
 /* Rebuilds itself as the stage changes. Pure CSS: r0..r5 = reached, c0..c5 = current. */
@@ -616,7 +664,7 @@ const Mock = memo(function Mock({ stage, mode }: { stage: number; mode: Mode }) 
 /* ============================== PROMISE CARD ============================== */
 /* 3D tilt + moving glare on hover, click / tap / Enter to flip and read more. */
 
-function PromCard({ p, i }: { p: (typeof PROMISES)[number]; i: number }) {
+const PromCard = memo(function PromCard({ p, i }: { p: (typeof PROMISES)[number]; i: number }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const tiltRef = useRef<HTMLDivElement>(null);
   const frontBtn = useRef<HTMLButtonElement>(null);
@@ -689,7 +737,7 @@ function PromCard({ p, i }: { p: (typeof PROMISES)[number]; i: number }) {
       </div>
     </div>
   );
-}
+});
 
 /* ============================== HUMAN TOUCHES ============================== */
 
@@ -760,7 +808,7 @@ export default function HowWeWork() {
   const storyRef = useRef<HTMLDivElement>(null);
   const tiltRef = useRef<HTMLDivElement>(null);
   const faqRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null); 
+  const searchRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<AudioContext | null>(null);
   const tiltRaf = useRef(0);
   const toastT = useRef(0);
@@ -859,10 +907,10 @@ export default function HowWeWork() {
       const m = /^#hw-q-([a-z0-9-]+)$/.exec(window.location.hash);
       if (!m || !FAQ.some((f) => f.id === m[1])) return;
       const id = m[1];
-   setQ("");
-setTag("All");
-setShowAll(true); // <- add this
-setOpen((o) => (o.includes(id) ? o : [...o, id]));
+      setQ("");
+      setTag("All");
+      setShowAll(true);
+      setOpen((o) => (o.includes(id) ? o : [...o, id]));
       window.setTimeout(() => document.getElementById(`hw-q-${id}`)?.scrollIntoView({ block: "center", behavior: prefersReduced() ? "auto" : "smooth" }), 80);
     };
     go();
@@ -889,7 +937,7 @@ setOpen((o) => (o.includes(id) ? o : [...o, id]));
       if (!raf) raf = requestAnimationFrame(calc);
     };
     window.addEventListener("scroll", on, { passive: true });
-    window.addEventListener("resize", on);
+    window.addEventListener("resize", on, { passive: true });
     on();
     return () => {
       window.removeEventListener("scroll", on);
@@ -1006,17 +1054,16 @@ setOpen((o) => (o.includes(id) ? o : [...o, id]));
     []
   );
 
-
   useEffect(() => {
-  const h = (e: globalThis.KeyboardEvent) => {
-    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
-    if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
-    e.preventDefault();
-    searchRef.current?.focus();
-  };
-  window.addEventListener("keydown", h);
-  return () => window.removeEventListener("keydown", h);
-}, []);
+    const h = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
 
   /* ---- copy helpers ---- */
   const copy = useCallback(async (text: string, msg: string) => {
@@ -1086,7 +1133,6 @@ setOpen((o) => (o.includes(id) ? o : [...o, id]));
 
   /* ---- derived ---- */
   const s = STEPS[stage];
-  const log = useTyped(s.log, inView, reduced);
   const done = STEPS.reduce((n, st, i) => n + st.need.filter((_, j) => ticks[`${i}-${j}`]).length, 0);
   const plan = useMemo(() => planFor(mode, pages, add), [mode, pages, add]);
   const avg = plan.per.map((d) => (d[0] + d[1]) / 2);
@@ -1112,20 +1158,19 @@ setOpen((o) => (o.includes(id) ? o : [...o, id]));
   /* ---- FAQ ---- */
   const ql = q.trim().toLowerCase();
   const hit = (f: (typeof FAQ)[number]) => !ql || f.q.toLowerCase().includes(ql) || f.a.toLowerCase().includes(ql) || f.tag.toLowerCase().includes(ql);
-const shown = FAQ.filter((f) => (tag === "All" || f.tag === tag) && hit(f));
-const canMore = tag === "All" && !ql && shown.length > FAQ_LIMIT; // limit only when not searching or filtering
-const list = canMore && !showAll ? shown.slice(0, FAQ_LIMIT) : shown;
-const tagCount = (t: string) => FAQ.filter((f) => (t === "All" || f.tag === t) && hit(f)).length;
-const allOpen = list.length > 0 && list.every((f) => open.includes(f.id));
-const toggleAll = () => setOpen(allOpen ? open.filter((id) => !list.some((f) => f.id === id)) : Array.from(new Set([...open, ...list.map((f) => f.id)])));
-const toggleOne = (id: string) =>
-  setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
-const toggleMore = () => {
-  if (showAll) {
-    setShowAll(false);
-    document.getElementById("hw-faq")?.scrollIntoView({ behavior: prefersReduced() ? "auto" : "smooth", block: "start" });
-  } else setShowAll(true);
-};
+  const shown = FAQ.filter((f) => (tag === "All" || f.tag === tag) && hit(f));
+  const canMore = tag === "All" && !ql && shown.length > FAQ_LIMIT; // limit only when not searching or filtering
+  const list = canMore && !showAll ? shown.slice(0, FAQ_LIMIT) : shown;
+  const tagCount = (t: string) => FAQ.filter((f) => (t === "All" || f.tag === t) && hit(f)).length;
+  const allOpen = list.length > 0 && list.every((f) => open.includes(f.id));
+  const toggleAll = () => setOpen(allOpen ? open.filter((id) => !list.some((f) => f.id === id)) : Array.from(new Set([...open, ...list.map((f) => f.id)])));
+  const toggleOne = (id: string) => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
+  const toggleMore = () => {
+    if (showAll) {
+      setShowAll(false);
+      document.getElementById("hw-faq")?.scrollIntoView({ behavior: prefersReduced() ? "auto" : "smooth", block: "start" });
+    } else setShowAll(true);
+  };
   const onSearch = (val: string) => {
     setQ(val);
     const k = val.trim().toLowerCase();
@@ -1145,7 +1190,7 @@ const toggleMore = () => {
 
   return (
     <section id="how-we-work" ref={rootRef} className={`hw${ready ? " is-js" : ""}${inView ? "" : " is-off"}${pinned ? " is-pinned" : ""}`} aria-labelledby="hw-title">
-      <style dangerouslySetInnerHTML={{ __html: CSS + CSS2 + CSS3 + CSS4 + CSS5 + CSS6 }} />
+      <style dangerouslySetInnerHTML={{ __html: CSS + CSS2 + CSS3 + CSS4 + CSS5 + CSS6 + CSS7 }} />
       <div className="hw-sky" aria-hidden="true">
         <Sky run={inView} reduced={reduced} />
       </div>
@@ -1292,13 +1337,7 @@ const toggleMore = () => {
                   </div>
                   <div>
                     <h4 className="hw-h4">Mission log</h4>
-                    <ul className="hw-log" aria-hidden="true">
-                      {log.map((l, i) => (
-                        <li key={i} className={l.typing ? "is-typing" : ""} style={l.text || l.typing ? undefined : { visibility: "hidden" }}>
-                          {l.text || "\u00a0"}
-                        </li>
-                      ))}
-                    </ul>
+                    <MissionLog lines={s.log} run={inView} instant={reduced} />
                   </div>
                 </div>
               </div>
@@ -1450,6 +1489,7 @@ const toggleMore = () => {
             <div className="hw-faqbar">
               <div className="hw-search">
                 <input
+                  ref={searchRef}
                   type="search"
                   value={q}
                   placeholder="Search the questions (press /)"
@@ -1475,14 +1515,15 @@ const toggleMore = () => {
 
             <div className="hw-fq__list" ref={faqRef} onKeyDown={onFaqKey}>
               {list.map((f, n) => {
-  const on = open.includes(f.id);
-  const fresh = canMore && n >= FAQ_LIMIT; // revealed by "See all"
-  return (
-    <div
-      key={f.id}
-      className={`hw-fq__it${on ? " is-open" : ""}${fresh ? " hw-new" : ""}`}
-      style={fresh ? v({ "--k": `${(n - FAQ_LIMIT) * 0.06}s` }) : undefined}
-      onPointerMove={(e) => {
+                const on = open.includes(f.id);
+                const fresh = canMore && n >= FAQ_LIMIT; // revealed by "See all"
+                return (
+                  <div
+                    key={f.id}
+                    className={`hw-fq__it${on ? " is-open" : ""}${fresh ? " hw-new" : ""}`}
+                    style={fresh ? v({ "--k": `${(n - FAQ_LIMIT) * 0.06}s` }) : undefined}
+                    onPointerMove={(e) => {
+                      if (e.pointerType !== "mouse") return;
                       const r = e.currentTarget.getBoundingClientRect();
                       e.currentTarget.style.setProperty("--mx", `${Math.round(e.clientX - r.left)}px`);
                       e.currentTarget.style.setProperty("--my", `${Math.round(e.clientY - r.top)}px`);
@@ -1539,14 +1580,14 @@ const toggleMore = () => {
               )}
             </div>
             {canMore && (
-  <div className="hw-more">
-    <button type="button" className="hw-seeall" aria-expanded={showAll} aria-controls="hw-faq" onClick={toggleMore}>
-      {showAll ? "Show fewer questions" : `See all ${shown.length} questions`}
-      <Icon d="M6 9 L12 15 L18 9" />
-    </button>
-    {!showAll && <small>{shown.length - FAQ_LIMIT} more answers waiting</small>}
-  </div>
-)}
+              <div className="hw-more">
+                <button type="button" className="hw-seeall" aria-expanded={showAll} aria-controls="hw-faq" onClick={toggleMore}>
+                  {showAll ? "Show fewer questions" : `See all ${shown.length} questions`}
+                  <Icon d="M6 9 L12 15 L18 9" />
+                </button>
+                {!showAll && <small>{shown.length - FAQ_LIMIT} more answers waiting</small>}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1588,7 +1629,8 @@ const toggleMore = () => {
 const CSS = `
 .hw{--ink:#eaf4ff;--mute:#93aacb;--line:rgba(120,170,255,.2);--blue:#2b8cff;--sky:#7fd6ff;--amber:#ffb454;--card:rgba(11,25,54,.8);position:relative;color:var(--ink);background:linear-gradient(180deg,#050b1c,#07132d 55%,#050b1c);overflow-x:clip;font-family:inherit;line-height:1.5;padding:clamp(56px,9vw,110px) 0 clamp(56px,8vw,100px)}
 .hw *,.hw *::before,.hw *::after{box-sizing:border-box}
-.hw button{font:inherit;...}   →   :where(.hw) button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0}.hw button:disabled{cursor:default;opacity:.4}
+:where(.hw) button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0}
+.hw button:disabled{cursor:default;opacity:.4}
 .hw :focus-visible{outline:2px solid var(--sky);outline-offset:3px;border-radius:6px}
 .hw-sky{position:absolute;inset:0;pointer-events:none;z-index:0}
 .hw-sky canvas{position:sticky;top:0;display:block;width:100%;height:100vh}
@@ -2070,8 +2112,6 @@ const CSS5 = `
 @keyframes hw-outro-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(8px)}}
 `;
 
-
-
 const CSS6 = `
 /* FAQ spacing (stronger selectors beat the .hw button reset) */
 .hw .hw-fq__q{gap:14px;padding:18px 22px}
@@ -2099,4 +2139,155 @@ const CSS6 = `
 .hw .hw-seeall:hover{background:rgba(43,140,255,.28);border-color:var(--sky);box-shadow:0 0 32px rgba(43,140,255,.4);transform:translateY(-2px)}
 .hw-seeall svg{width:16px;height:16px;transition:transform .4s cubic-bezier(.2,.9,.3,1.4)}
 .hw-seeall[aria-expanded=true] svg{transform:rotate(180deg)}
+`;
+
+/* ====================================================================
+   MOBILE: responsive layout, touch scrolling and performance.
+   Everything is inside media queries, so the desktop view is untouched.
+   ==================================================================== */
+const CSS7 = `
+/* ---------- tablets and phones ---------- */
+@media (max-width:1023.98px){
+ .hw{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+ .hw button,.hw a,.hw label,.hw summary{touch-action:manipulation}
+
+ /* the star canvas follows the small viewport so browser bars never resize it */
+ @supports (height:100svh){.hw-sky canvas{height:100svh}}
+
+ /* nothing to tilt with a finger: drop the 3D transform layer */
+ .hw-tilt{transform:none;transition:none;will-change:auto}
+ .hw-stage{touch-action:pan-y}
+
+ /* bigger touch targets */
+ .hw-chip{min-height:44px;padding:0 16px}
+ .hw-ib{width:46px;height:46px}
+ .hw-node{min-height:56px}
+ .hw-need{padding:9px 0}
+ .hw-need input{width:22px;height:22px}
+ .hw-need input::after{width:11px;height:6px}
+ .hw-search input{font-size:16px}
+ .hw-range{height:32px}
+ .hw-fq__tag{min-height:44px}
+ .hw-fq__acts .hw-link{min-height:36px}
+
+ /* render below-the-fold blocks only when they get close to the screen */
+ .hw-sec{content-visibility:auto;contain-intrinsic-size:auto 760px}
+
+ /* cheaper paint: no filters, glows or endless gradients */
+ .hw-outro__title{filter:none}
+ .hw-outro__star{filter:none;animation:none}
+ .hw-fq__ask{animation:none;background:linear-gradient(var(--card),var(--card)) padding-box,linear-gradient(135deg,rgba(255,255,255,.1),var(--sky),var(--blue)) border-box}
+ .hw-fq__it::before{display:none}
+ .hw-fq__it.is-open{box-shadow:0 14px 34px -22px rgba(43,140,255,.6)}
+ .hw-fq__hot::before{animation:none}
+ .hwm__win{box-shadow:0 16px 36px -18px rgba(0,0,0,.8)}
+ .hw-glow{background:radial-gradient(70% 36% at 15% 6%,rgba(43,140,255,.09),transparent 70%),radial-gradient(70% 30% at 85% 70%,rgba(43,140,255,.06),transparent 70%)}
+ .hw-note{box-shadow:0 10px 20px -12px rgba(0,0,0,.55)}
+
+ /* faster, lighter reveal */
+ .hw-rv{transition-duration:.45s}
+ .hw.is-js .hw-rv:not(.is-in){transform:translateY(10px)}
+ .hw.is-js .hw-note.hw-rv:not(.is-in){transform:rotate(-1.6deg) translateY(10px)}
+
+ /* touch scroll for the topic strip */
+ .hw-fq__tags{overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity;margin-inline:-16px;padding-inline:16px;scroll-padding-inline:16px}
+ .hw-fq__tag{scroll-snap-align:start}
+
+ .hw-outro{min-height:min(100svh,640px);padding:72px 16px calc(88px + env(safe-area-inset-bottom,0px))}
+ .hw-toast{bottom:calc(18px + env(safe-area-inset-bottom,0px));max-width:calc(100% - 32px);text-align:center}
+}
+
+/* ---------- touch screens: no sticky hover effects ---------- */
+@media (hover:none){
+ .hw-btn:hover{background:var(--blue)}
+ .hw-btn--ghost:hover{background:transparent;border-color:var(--line)}
+ .hw-chip:hover:not(:disabled){border-color:var(--line)}
+ .hw-chip[aria-pressed=true]:hover{border-color:var(--sky)}
+ .hw-ib:hover:not(:disabled){border-color:var(--line)}
+ .hw-fq__it:hover{transform:none;border-color:var(--line)}
+ .hw-fq__it.is-open:hover{border-color:rgba(127,214,255,.55)}
+ .hw-fq__it:hover .hw-fq__n{-webkit-text-stroke-color:rgba(127,214,255,.55)}
+ .hw-fq__it:hover .hw-fq__q i{border-color:var(--line)}
+ .hw-fq__acts .hw-link:hover{border-color:var(--line);background:transparent}
+ .hw-fq__tag:hover{color:var(--mute);background:transparent}
+ .hw-fq__tag[aria-pressed=true]:hover{color:#fff;background:rgba(43,140,255,.18)}
+ .hw .hw-seeall:hover{transform:none;box-shadow:none;background:rgba(43,140,255,.14);border-color:rgba(127,214,255,.45)}
+ .hw-prom:hover .hw-prom__face{border-color:var(--line)}
+ .hw-prom:hover .hw-prom__glare{opacity:0}
+ .hw-btn:active,.hw-chip:active,.hw-ib:active:not(:disabled){opacity:.82}
+}
+
+/* ---------- large phones ---------- */
+@media (max-width:640px){
+ .hw{padding-top:48px;padding-bottom:40px}
+ .hw-wrap{width:min(1240px,100% - 28px)}
+ .hw-head{padding-bottom:16px}
+ .hw-sec{padding-top:48px}
+
+ /* toolbar: switch full width, hint line, then chips */
+ .hw-bar{gap:8px}
+ .hw-bar>.hw-mode{width:100%}
+ .hw-bar>.hw-mode button{padding:11px 8px;text-align:center;font-size:.9rem}
+ .hw-bar__sp{display:none}
+ .hw-time{order:2;width:100%}
+ .hw-bar>.hw-chip{order:3;flex:1 1 auto;justify-content:center;padding:0 12px}
+
+ /* stage window */
+ .hwm__bar{padding:0 8px;gap:4px}
+ .hwm__url{margin-left:6px;max-width:none}
+ .hw-nav{gap:20px;margin-top:12px}
+ .hw-jr{margin-top:10px}
+
+ /* cards and planner */
+ .hw-card{padding:16px;border-radius:14px}
+ .hw-det h3{font-size:1.2rem}
+ .hw-dial{width:72px;height:72px}
+ .hw-ctl{gap:18px}
+ .hw-mode{display:grid;width:100%}
+ .hw-mode button{padding:11px 8px;text-align:center;font-size:.9rem}
+ .hw-chips{gap:8px}
+ .hw-actions>.hw-btn{flex:1 1 140px}
+ .hw-total{font-size:2.5rem}
+ .hw-legend{font-size:.84rem}
+
+ /* promises */
+ .hw-proms{grid-template-columns:1fr;gap:14px}
+ .hw-prom{min-height:210px}
+ .hw-prom__face{padding:20px}
+
+ /* note and table */
+ .hw-note{padding:22px 18px;transform:rotate(-.8deg)}
+ .hw.is-js .hw-note.hw-rv:not(.is-in){transform:rotate(-.8deg) translateY(10px)}
+ .hw-hand{font-size:1.35rem}
+ .hw-sign{font-size:1.5rem}
+ .hw-vs__r{padding:12px 14px;gap:6px}
+ .hw-vs__h{display:none}
+ .hw-vs__r span:last-child::before{content:"Usual way: ";color:var(--amber);font-weight:600}
+
+ /* FAQ */
+ .hw-faqbar>.hw-chip{flex:1 1 100%;justify-content:center}
+ .hw-fq__it{border-radius:16px}
+ .hw .hw-seeall{width:100%;justify-content:center}
+ .hw-more{align-self:stretch}
+
+ .hw-outro__actions{width:100%}
+ .hw-outro__actions>.hw-btn{flex:1 1 100%}
+}
+
+/* ---------- small phones ---------- */
+@media (max-width:400px){
+ .hw-route::before,.hw-route::after{top:18px}
+ .hw-node__dot{width:36px;height:36px}
+ .hw-node__dot svg{width:17px;height:17px}
+ .hw-node b{font-size:.66rem}
+ .hw-ship svg{top:4px}
+ .hw-h{font-size:1.85rem}
+ .hw-h--s{font-size:1.4rem}
+ .hw-fq__t{font-size:.97rem}
+}
+
+/* ---------- short landscape phones ---------- */
+@media (max-width:1023.98px) and (orientation:landscape) and (max-height:520px){
+ .hw-outro{min-height:auto;padding-top:56px;padding-bottom:56px}
+}
 `;

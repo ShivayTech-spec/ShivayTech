@@ -143,6 +143,15 @@ const CSS = `
   background:rgba(6,14,34,.65);border:1px solid rgba(58,160,255,.45);border-radius:999px;-webkit-tap-highlight-color:transparent}
 .st-cta__tools button:hover,.st-cta__tools a:hover{background:rgba(58,160,255,.25)}
 .st-cta__tools button:focus-visible,.st-cta__tools a:focus-visible{outline:3px solid #fff;outline-offset:2px}
+
+/* ---- phones: tool buttons fit on one row and never cover the welcome line (kept last so it wins) ---- */
+@media (max-width:760px){
+  .st-cta__tools{max-width:calc(100vw - 24px);gap:6px}
+  .st-cta__tools button,.st-cta__tools a{padding:8px 11px;font-size:12px}
+}
+@media (max-width:760px) and (min-height:521px){
+  .st-cta__welcome{top:calc(9svh + 34px)}
+}
 `
 
 /* tweakables */
@@ -689,7 +698,7 @@ function st_patch_texture() {
 
 /* astronaut */
 function build_astronaut(fab: THREE.Texture, patch_tex: THREE.Texture) {
-const suit = phys({ color: '#c9ccd3', roughness: 0.78, bumpMap: fab, bumpScale: 1.5, sheen: 0.2, sheenRoughness: 0.8, sheenColor: new THREE.Color('#fff') })
+	const suit = phys({ color: '#c9ccd3', roughness: 0.78, bumpMap: fab, bumpScale: 1.5, sheen: 0.2, sheenRoughness: 0.8, sheenColor: new THREE.Color('#fff') })
 	const dusty = phys({ color: '#c4c4c8', roughness: 0.9, bumpMap: fab, bumpScale: 1.5 })
 	const metal = std('#bfc6d1', 0.28, 0.95)
 	const dark = std('#1d2027', 0.65, 0.25)
@@ -2789,8 +2798,9 @@ export default function CTASection({ startHref = '/Contact', logoSrc = '/images/
 			let renderer: THREE.WebGLRenderer
 
 			try {
-				// msaa stays on for every tier: it is cheap on mobile gpus and removes jagged edges
-				renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false, alpha: false })
+				// msaa stays on everywhere except 2x+ touch screens, where jagged edges are invisible and it costs fill-rate
+				const hidpi_touch = matchMedia('(pointer: coarse)').matches && (devicePixelRatio || 1) >= 2
+				renderer = new THREE.WebGLRenderer({ antialias: !hidpi_touch, powerPreference: 'high-performance', stencil: false, alpha: false })
 			} catch {
 				set_no_gl(true)
 				return () => {}
@@ -3250,7 +3260,7 @@ export default function CTASection({ startHref = '/Contact', logoSrc = '/images/
 			const st = {
 				walk: false, run: false, ph: 0, shake: 0, descending: false, btn_on: false, landed: false, flag_amp: 0, brand_amp: 0,
 				thrust: 0, follow: 0, fov_add: 0, boarding: false, launching: false, ramp_on: false, ship_landed: false,
-				vent: 0, emit_acc: 0, vent_acc: 0,
+				vent: 0, emit_acc: 0, vent_acc: 0, typing: false,
 			}
 			let W: World | null = null
 			let env: LunarEnv | null = null
@@ -3319,6 +3329,25 @@ export default function CTASection({ startHref = '/Contact', logoSrc = '/images/
 			cv.addEventListener('pointerdown', on_down)
 			cv.addEventListener('pointermove', on_move, { passive: true })
 			cv.addEventListener('pointerleave', on_leave)
+
+			// phones: focusing an input / the country picker makes the browser scroll the page.
+			// freeze the scene meanwhile so the form never unmounts
+			let typing_t = 0
+			const on_focus_in = (e: FocusEvent) => {
+				const tag = (e.target as HTMLElement | null)?.tagName
+				if (tag !== 'INPUT' && tag !== 'SELECT') return
+				clearTimeout(typing_t)
+				if (!st.typing) {
+					st.typing = true
+					sp_lock = sp
+				}
+			}
+			const on_focus_out = () => {
+				clearTimeout(typing_t)
+				typing_t = window.setTimeout(() => { st.typing = false }, 300)
+			}
+			section.addEventListener('focusin', on_focus_in)
+			section.addEventListener('focusout', on_focus_out)
 
 			/* scroll lock while boarding / launching */
 			const stop_ev = (e: Event) => e.preventDefault()
@@ -3704,7 +3733,10 @@ export default function CTASection({ startHref = '/Contact', logoSrc = '/images/
 			let skip30 = false // steady 30 fps when even the lowest resolution is too slow
 			let skip_par = false
 
-			// section geometry is measured now and then (and on resize): no getBoundingClientRect() per frame
+			// section geometry is measured now and then (and on resize): no getBoundingClientRect() per frame.
+			// the stage height is read from the sticky element itself (100svh), so the mobile address bar
+			// collapsing never changes the scroll length mid-swipe
+			const stick_el = section.querySelector<HTMLElement>('.st-cta__stick')
 			let sec_top = 0
 			let sec_h = 1
 			let vh_c = 1
@@ -3715,7 +3747,7 @@ export default function CTASection({ startHref = '/Contact', logoSrc = '/images/
 				const r = section.getBoundingClientRect()
 				sec_top = r.top + scrollY
 				sec_h = r.height
-				vh_c = innerHeight
+				vh_c = stick_el?.clientHeight || innerHeight
 			}
 			measure()
 
@@ -3764,8 +3796,9 @@ export default function CTASection({ startHref = '/Contact', logoSrc = '/images/
 				const dt = Math.min(raw_dt, 0.05)
 				const time = clock.elapsedTime
 				let tgt = clamp((scrollY - sec_top) / Math.max(1, sec_h - vh_c), 0, 1)
-				if (st.boarding) tgt = sp_lock
-				sp += (tgt - sp) * Math.min(1, dt * 5)
+				if (st.boarding || st.typing) tgt = sp_lock
+				// touch scrolling already has its own momentum: follow it more tightly so the scene never trails the finger
+				sp += (tgt - sp) * Math.min(1, dt * (is_touch ? 14 : 5))
 
 				flush_move()
 
@@ -3778,7 +3811,7 @@ export default function CTASection({ startHref = '/Contact', logoSrc = '/images/
 						const avg = fps_t / fps_n
 						fps_t = 0
 						fps_n = 0
-						if (avg > (Q.low ? 0.024 : 0.032) && pr > Q.minPR) {
+						if (avg > (Q.low ? (is_touch ? 0.02 : 0.024) : 0.032) && pr > Q.minPR) {
 							pr = Math.max(Q.minPR, pr * 0.85)
 							size_it()
 						} else if (!skip30 && pr <= Q.minPR + 0.01 && avg > 0.034) skip30 = true
@@ -4175,6 +4208,9 @@ export default function CTASection({ startHref = '/Contact', logoSrc = '/images/
 				cv.removeEventListener('pointerdown', on_down)
 				cv.removeEventListener('pointermove', on_move)
 				cv.removeEventListener('pointerleave', on_leave)
+				section.removeEventListener('focusin', on_focus_in)
+				section.removeEventListener('focusout', on_focus_out)
+				clearTimeout(typing_t)
 				click_tl?.kill()
 				ctx.kill()
 				gsap.ticker.lagSmoothing(500, 33)

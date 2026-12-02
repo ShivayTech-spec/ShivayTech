@@ -15,7 +15,11 @@ import { createPortal } from "react-dom";
    Speed:   the physics runs in one rAF loop that writes transforms straight to
             the DOM (no React re-renders per frame) and goes to sleep when
             everything is still. Starfield + autoplay pause off-screen.
-   Mobile:  below ~900px the rail becomes a swipe carousel.
+            On phones: starfield is capped (fewer stars, 30fps, lower DPR),
+            off-screen cards are skipped while painting, shadows are lighter.
+   Mobile:  below ~900px the rail becomes a swipe carousel. Vertical page scroll
+            always stays native (touch-action: pan-y), horizontal swipes only
+            move the carousel.
    No images needed: cards are drawn in CSS. Pass `image` per item to use
    real screenshots (they lazy-load).
 ---------------------------------------------------------------- */
@@ -105,17 +109,21 @@ function Stars() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    let w = 0, h = 0, raf = 0, running = false;
+    const liteQuery = window.matchMedia("(max-width: 900px), (pointer: coarse)");
+    let lite = liteQuery.matches; // phones / tablets: lighter starfield
+    let dpr = 1;
+    let w = 0, h = 0, raf = 0, running = false, lastT = 0;
     type Star = { x: number; y: number; r: number; a: number; s: number; blue: boolean; vy: number };
     let stars: Star[] = [];
 
     const resize = () => {
+      lite = liteQuery.matches;
+      dpr = Math.min(window.devicePixelRatio || 1, lite ? 1.5 : 2);
       const rect = canvas.getBoundingClientRect();
       w = rect.width; h = rect.height;
       canvas.width = w * dpr; canvas.height = h * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const count = Math.min(Math.floor((w * h) / 6500), 240);
+      const count = Math.min(Math.floor((w * h) / 6500), lite ? 90 : 240);
       stars = Array.from({ length: count }, () => {
         const blue = Math.random() < 0.22;
         return {
@@ -126,10 +134,10 @@ function Stars() {
         };
       });
     };
-    const draw = () => {
+    const draw = (k = 1) => {
       ctx.clearRect(0, 0, w, h);
       for (const st of stars) {
-        st.a += st.s; st.y += st.vy;
+        st.a += st.s * k; st.y += st.vy * k;
         if (st.y < -4) st.y = h + 4;
         const tw = 0.55 + Math.sin(st.a) * 0.45;
         if (st.blue) {
@@ -139,14 +147,31 @@ function Stars() {
         } else ctx.fillStyle = `rgba(220,232,255,${0.2 + tw * 0.7})`;
         ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2); ctx.fill();
       }
-      if (running && !reduce) raf = requestAnimationFrame(draw);
     };
-    const start = () => { if (!running) { running = true; draw(); } };
+    const loop = (t: number) => {
+      if (!running) return;
+      raf = requestAnimationFrame(loop);
+      if (lite) {
+        if (t - lastT < 33) return; // ~30fps on phones, same visual speed
+        lastT = t;
+        draw(2);
+      } else draw(1);
+    };
+    const start = () => { if (!running && !reduce) { running = true; raf = requestAnimationFrame(loop); } };
     const stop = () => { running = false; cancelAnimationFrame(raf); };
 
     resize(); draw();
     let rt = 0;
-    const onResize = () => { clearTimeout(rt); rt = window.setTimeout(() => { resize(); if (!running) draw(); }, 120); };
+    const onResize = () => {
+      clearTimeout(rt);
+      rt = window.setTimeout(() => {
+        // phones fire resize when the URL bar slides; ignore tiny height changes so stars don't rebuild mid-scroll
+        const rect = canvas.getBoundingClientRect();
+        if (lite && Math.abs(rect.width - w) < 1 && Math.abs(rect.height - h) < 120) return;
+        resize();
+        if (!running) draw();
+      }, 120);
+    };
     window.addEventListener("resize", onResize);
     let visible = true;
     const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (visible && !reduce && !document.hidden) start(); else stop(); }, { threshold: 0.01 });
@@ -159,7 +184,7 @@ function Stars() {
 }
 
 /* ------------------------------ card faces ------------------------------ */
-function CardArt({ p, i }: { p: WorkProject; i: number }) {
+const CardArt = React.memo(function CardArt({ p, i }: { p: WorkProject; i: number }) {
   const v = i % 3;
   return (
     <span className="tpl-art" style={{ "--c1": p.c1, "--c2": p.c2 } as React.CSSProperties}>
@@ -182,9 +207,9 @@ function CardArt({ p, i }: { p: WorkProject; i: number }) {
       </span>
     </span>
   );
-}
+});
 
-function ResultsFace({ p }: { p: WorkProject }) {
+const ResultsFace = React.memo(function ResultsFace({ p }: { p: WorkProject }) {
   const rows = [
     { l: "Ranks", v: p.rank, p: 0.92 },
     { l: "Loads fast", v: p.speed, p: 0.96 },
@@ -203,7 +228,7 @@ function ResultsFace({ p }: { p: WorkProject }) {
       <span className="tpl-res__n">{p.name}</span>
     </span>
   );
-}
+});
 
 /* ------------------------------ detail modal ------------------------------ */
 function Detail({ uid, item, index, total, reduced, contactHref, source, onLift, onClose }: {
@@ -381,7 +406,8 @@ function ProjectRail({ items, contactHref, autoplay }: { items: WorkProject[]; c
       if (!width) return;
       const fit = (width - 2 * EDGE) / (Math.max(1, count) * (A + GAP) + FRONT * A);
       const carousel = fit < MIN_RAIL_H;
-      const raw = carousel ? Math.min(CAR_H, width * 1.1) : Math.min(MAX_H, fit);
+      // carousel: also keep the cards from being taller than a landscape phone screen
+      const raw = carousel ? Math.min(CAR_H, width * 1.1, Math.max(260, window.innerHeight * 0.78)) : Math.min(MAX_H, fit);
       const h = Math.round(Math.max(200, raw));
       setSize((o) => (Math.abs(o.width - width) < 0.5 && o.carousel === carousel && Math.abs(o.h - h) < 1 ? o : { width, h, carousel }));
     };
@@ -432,15 +458,24 @@ function ProjectRail({ items, contactHref, autoplay }: { items: WorkProject[]; c
 
   const paint = React.useCallback((i: number) => {
     const s = sim.current;
-    const { h } = live.current.size;
+    const sz = live.current.size;
+    const h = sz.h;
     const cw = h * A;
     const slot = slots.current[i];
     if (!slot) return;
+    const xi = s.x[i] ?? 0;
+    /* carousel: cards far outside the viewport are hidden and skipped (saves compositing + style writes on phones) */
+    if (sz.carousel) {
+      const off = Math.abs(xi - sz.width / 2) > sz.width / 2 + cw * 1.3 && document.activeElement !== slot;
+      const want = off ? "hidden" : "";
+      if (slot.style.visibility !== want) slot.style.visibility = want;
+      if (off) return;
+    } else if (slot.style.visibility) slot.style.visibility = "";
     const angle = s.turn[i] ?? rest(i);
     const e = prog(angle, i);
     const lift = Math.min(1, e);
     const th = s.swing[i] ?? 0;
-    slot.style.transform = `translate3d(${((s.x[i] ?? 0) - cw / 2).toFixed(2)}px,0,0)`;
+    slot.style.transform = `translate3d(${(xi - cw / 2).toFixed(2)}px,0,0)`;
     const hang = hangs.current[i];
     if (hang) hang.style.transform = `rotate(${(th * HANG).toFixed(3)}deg)`;
     const sw = swings.current[i];
@@ -603,7 +638,7 @@ function ProjectRail({ items, contactHref, autoplay }: { items: WorkProject[]; c
   React.useEffect(() => {
     if (!playing || reduced || openIndex !== null || count === 0 || !size.width) return;
     let t = window.setTimeout(function adv() {
-      if (live.current.inView) {
+      if (live.current.inView && !document.hidden) {
         const cur = live.current.active;
         choose(cur === null ? 0 : (cur + 1) % live.current.count);
       }
@@ -716,7 +751,8 @@ function ProjectRail({ items, contactHref, autoplay }: { items: WorkProject[]; c
     const next = e.key === "Home" ? 0 : e.key === "End" ? count - 1 : clamp(from + (e.key === "ArrowRight" ? 1 : -1), 0, count - 1);
     setFocusIndex(next);
     choose(next);
-    slots.current[next]?.focus({ preventScroll: true });
+    const el = slots.current[next];
+    if (el) { el.style.visibility = ""; el.focus({ preventScroll: true }); }
   };
 
   const cur = front === null ? null : items[front];
@@ -728,6 +764,7 @@ function ProjectRail({ items, contactHref, autoplay }: { items: WorkProject[]; c
         ref={stageRef}
         className="tpl__stage"
         data-ready={size.width > 0}
+        data-carousel={size.carousel ? "true" : "false"}
         role="group"
         aria-roledescription="template rail"
         aria-label="Our templates"
@@ -875,8 +912,10 @@ const css = `
   position:relative; overflow:hidden; isolation:isolate;
   display:flex; flex-direction:column; justify-content:center; gap:clamp(20px,4vw,48px);
   padding:clamp(48px,7vh,80px) 0 clamp(36px,6vh,72px);
+  padding-left:env(safe-area-inset-left,0px); padding-right:env(safe-area-inset-right,0px);
   color:var(--silver); font-family:'Manrope',system-ui,-apple-system,'Segoe UI',sans-serif;
   background:linear-gradient(180deg,#03050f,#000 70%);
+  -webkit-text-size-adjust:100%; text-size-adjust:100%;
 }
 .tpl *,.tpl *::before,.tpl *::after{box-sizing:border-box}
 .tpl__stars{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
@@ -894,7 +933,7 @@ const css = `
 .tpl__btn{
   position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;gap:8px;
   padding:12px 22px;border-radius:999px;font-weight:700;font-size:14px;color:#fff;text-decoration:none;
-  transition:transform .25s ease,border-color .25s ease;
+  transition:transform .25s ease,border-color .25s ease;touch-action:manipulation;-webkit-tap-highlight-color:transparent;
 }
 .tpl__btn:active{transform:scale(.97)}
 .tpl__btn--p{background:linear-gradient(180deg,#3b97ff,#1c63d6)}
@@ -908,7 +947,8 @@ const css = `
 
 /* ---- rail ---- */
 .tpl__rail{position:relative;width:100%;max-width:1440px;margin:0 auto;animation:tpl-fade 1s .5s ease both}
-.tpl__stage{position:relative;width:100%;overflow-x:clip;touch-action:pan-y;user-select:none;-webkit-user-select:none;opacity:0;transition:opacity .4s ease}
+/* pan-y = the page always scrolls natively with a vertical swipe; horizontal swipes belong to the carousel */
+.tpl__stage{position:relative;width:100%;overflow-x:clip;touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;opacity:0;transition:opacity .4s ease}
 .tpl__stage[data-ready="true"]{opacity:1}
 .tpl__dots{
   position:absolute;inset:0;pointer-events:none;
@@ -980,6 +1020,11 @@ const css = `
 .tpl-res__bar i{display:block;height:100%;border-radius:2cqw;background:linear-gradient(90deg,var(--c1),var(--c2));transform:scaleX(0);transform-origin:left;transition:transform 1s cubic-bezier(.2,.8,.2,1)}
 .tpl-res__n{position:relative;margin-top:auto;font-size:6.4cqw;font-weight:700;color:var(--silver-dim)}
 
+/* ---- carousel (phones / small tablets): lighter paint, desktop rail untouched ---- */
+.tpl__stage[data-carousel="true"] .tpl-art{box-shadow:0 10px 22px -12px rgba(0,0,0,.9);transition:none}
+.tpl__stage[data-carousel="true"] .tpl__slot[data-front] .tpl-art{box-shadow:0 14px 30px -12px rgba(0,0,0,.95),0 0 22px -6px rgba(43,140,255,.6)}
+.tpl__stage[data-carousel="true"] .tpl__bar{box-shadow:0 1px 0 rgba(255,255,255,.14),0 6px 12px -4px rgba(0,0,0,.9)}
+
 /* ---- caption ---- */
 .tpl__cap{min-height:64px;padding:18px clamp(20px,5vw,72px) 0;text-align:center}
 .tpl__cap-hint{margin:0;font-size:13px;color:var(--silver-dim);letter-spacing:.02em}
@@ -990,21 +1035,22 @@ const css = `
 .tpl__cap-stats em{font-style:normal;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--silver-dim)}
 .tpl__cap-stats b{font-size:14px;color:#cfe6ff}
 .tpl__pager{display:flex;justify-content:center;gap:6px;margin-top:2px}
-.tpl__pager button{height:6px;width:6px;padding:0;border:0;border-radius:99px;background:rgba(223,232,246,.25);cursor:pointer;transition:width .3s ease,background-color .3s ease}
+.tpl__pager button{position:relative;height:6px;width:6px;padding:0;border:0;border-radius:99px;background:rgba(223,232,246,.25);cursor:pointer;transition:width .3s ease,background-color .3s ease;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.tpl__pager button::after{content:"";position:absolute;inset:-14px -3px}
 .tpl__pager button[data-on="true"]{width:24px;background:var(--blue-soft)}
 
 /* ---- detail modal ---- */
-.tpld{--blue:#2b8cff;--blue-soft:#7bbcff;--silver:#dfe8f6;--silver-dim:#9fb0c9;position:fixed;inset:0;z-index:60;display:flex;overflow-y:auto;padding:20px;color:var(--silver);font-family:'Manrope',system-ui,-apple-system,'Segoe UI',sans-serif}
+.tpld{--blue:#2b8cff;--blue-soft:#7bbcff;--silver:#dfe8f6;--silver-dim:#9fb0c9;position:fixed;inset:0;z-index:60;display:flex;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:20px;color:var(--silver);font-family:'Manrope',system-ui,-apple-system,'Segoe UI',sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 .tpld *,.tpld *::before,.tpld *::after{box-sizing:border-box}
 .tpld__bg{position:fixed;inset:0;background:radial-gradient(ellipse at 50% 35%,rgba(10,20,50,.96),rgba(0,0,0,.98));opacity:0;transition:opacity .3s ease}
 .tpld[data-shown="true"] .tpld__bg{opacity:1}
-.tpld__x{position:fixed;top:14px;right:14px;z-index:3;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;border:1px solid rgba(123,188,255,.3);background:rgba(6,11,31,.8);color:var(--silver);font:600 12px 'Manrope',system-ui,sans-serif;cursor:pointer}
+.tpld__x{position:fixed;top:max(14px,env(safe-area-inset-top,0px));right:max(14px,env(safe-area-inset-right,0px));z-index:3;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;border:1px solid rgba(123,188,255,.3);background:rgba(6,11,31,.8);color:var(--silver);font:600 12px 'Manrope',system-ui,sans-serif;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .tpld__x:focus-visible,.tpld__tog button:focus-visible{outline:2px solid var(--blue-soft);outline-offset:2px}
 .tpld__in{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);gap:clamp(24px,5vw,64px);align-items:center;width:100%;max-width:880px;margin:auto}
 .tpld__fig{position:relative;height:min(68svh,580px);transform-origin:top center}
 .tpld__shadow{position:absolute;inset:6% -8% -4% 8%;border-radius:8%;background:rgba(43,140,255,.25);filter:blur(34px)}
-.tpld__persp{position:absolute;inset:0;perspective:1200px;cursor:pointer}
-.tpld__spin{position:absolute;inset:0;transform-style:preserve-3d;transition:transform .95s cubic-bezier(.3,.9,.3,1)}
+.tpld__persp{position:absolute;inset:0;perspective:1200px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.tpld__spin{position:absolute;inset:0;-webkit-transform-style:preserve-3d;transform-style:preserve-3d;transition:transform .95s cubic-bezier(.3,.9,.3,1)}
 .tpld__spin[data-side="results"]{transform:rotateY(180deg)}
 .tpld__face{position:absolute;inset:0;-webkit-backface-visibility:hidden;backface-visibility:hidden}
 .tpld__face--back{transform:rotateY(180deg)}
@@ -1017,10 +1063,10 @@ const css = `
 .tpld__tags{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
 .tpld__tags li{padding:5px 12px;border-radius:999px;font-size:11.5px;color:var(--silver-dim);border:1px solid rgba(159,176,201,.25)}
 .tpld__tog{display:inline-flex;align-self:flex-start;padding:4px;border-radius:999px;border:1px solid rgba(159,176,201,.25)}
-.tpld__tog button{padding:8px 16px;border:0;border-radius:999px;background:none;color:var(--silver-dim);font:700 12px 'Manrope',system-ui,sans-serif;cursor:pointer;transition:background-color .2s ease,color .2s ease}
+.tpld__tog button{padding:8px 16px;border:0;border-radius:999px;background:none;color:var(--silver-dim);font:700 12px 'Manrope',system-ui,sans-serif;cursor:pointer;transition:background-color .2s ease,color .2s ease;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .tpld__tog button[aria-pressed="true"]{background:var(--blue);color:#fff}
 .tpld__cta{display:flex;flex-wrap:wrap;gap:10px;margin-top:4px}
-.tpld .tpl__btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;padding:14px 24px;border-radius:999px;font-size:14px;font-weight:700;color:#fff;text-decoration:none}
+.tpld .tpl__btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;padding:14px 24px;border-radius:999px;font-size:14px;font-weight:700;color:#fff;text-decoration:none;touch-action:manipulation}
 .tpld .tpl__btn--p{background:linear-gradient(180deg,#3b97ff,#1c63d6);box-shadow:0 12px 30px -10px rgba(43,140,255,.8)}
 .tpld .tpl__btn--g{background:rgba(6,11,31,.7);border:1px solid rgba(43,140,255,.55)}
 
@@ -1034,16 +1080,29 @@ const css = `
 
 /* ---- responsive ---- */
 @media (max-width:720px){
-  .tpld{padding:64px 18px 24px}
+  .tpld{padding:max(64px,calc(env(safe-area-inset-top,0px) + 56px)) 18px calc(24px + env(safe-area-inset-bottom,0px))}
   .tpld__in{grid-template-columns:1fr;justify-items:center;gap:26px}
   .tpld__fig{height:min(50svh,430px)}
   .tpld__info{width:100%;max-width:440px}
+  .tpld__shadow{filter:none;background:radial-gradient(closest-side,rgba(43,140,255,.3),transparent 75%)}
+  .tpld__x{min-height:40px;padding:8px 16px}
+  .tpld__tog button{padding:11px 18px}
+  .tpld .tpl__btn{min-height:48px}
+}
+@media (max-width:900px) and (max-height:480px){
+  .tpld{padding:56px 20px 16px}
+  .tpld__in{grid-template-columns:auto minmax(0,1fr);justify-items:stretch;gap:28px}
+  .tpld__fig{height:min(62svh,300px)}
+  .tpld__info{max-width:none}
 }
 @media (max-width:560px){
   .tpl{padding-top:48px}
   .tpl__cta{flex-direction:column}
-  .tpl__btn{width:100%;padding:13px 22px}
-  .tpl__cap-stats li{padding:6px 11px}
+  .tpl__btn{width:100%;min-height:46px;padding:13px 22px}
+  .tpl__cap{min-height:100px;padding-left:16px;padding-right:16px}
+  .tpl__cap-hint{padding-top:6px;font-size:12.5px;line-height:1.5}
+  .tpl__cap-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .tpl__cap-stats li{flex-direction:column;align-items:center;gap:2px;padding:8px 6px;border-radius:16px}
 }
 @media (prefers-reduced-motion:reduce){
   .tpl *,.tpl *::before,.tpl *::after,.tpld *{animation:none!important;transition:none!important}

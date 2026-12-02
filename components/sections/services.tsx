@@ -37,6 +37,11 @@ import {
    - ServiceCard + CardSlot are memoized: opening / dragging one book re-renders only that book
    - tilt reads layout at most once per frame; resize relayout is debounced
    - will-change only while a card is being dragged
+   TOUCH (this pass)
+   - touching a book never triggers a React update at scroll start (z-order changes on drag start / tap instead)
+   - no body style writes while dragging on touch screens
+   - phone heading scales fluidly and the pile starts lower on very narrow phones
+   - details sheet keeps the page width stable (no layout jump) and has no tap flash / long-press menu
    ===================================================================== */
 
 type Pt = { clientX: number; clientY: number }
@@ -351,17 +356,24 @@ export const DraggableCardBody = ({
 			dragElastic={0.08}
 			dragMomentum
 			dragTransition={DRAG_TRANSITION}
-			onPointerDown={onFront}
+			// touch: a finger landing on a book may be the start of a page scroll, so don't re-render anything yet
+			// (the book comes to the front when the horizontal drag actually starts, or on tap)
+			onPointerDown={touch ? undefined : onFront}
 			onDragStart={() => {
-				document.body.style.cursor = "grabbing"
-				document.body.style.userSelect = "none"
+				if (touch) onFront?.()
+				else {
+					document.body.style.cursor = "grabbing"
+					document.body.style.userSelect = "none"
+				}
 				// only promote the card to its own layer while it is moving
 				if (cardRef.current) cardRef.current.style.willChange = "transform"
 				window.getSelection()?.removeAllRanges()
 			}}
 			onDragEnd={() => {
-				document.body.style.cursor = ""
-				document.body.style.userSelect = ""
+				if (!touch) {
+					document.body.style.cursor = ""
+					document.body.style.userSelect = ""
+				}
 				if (cardRef.current) cardRef.current.style.willChange = ""
 				mouseX.set(0)
 				mouseY.set(0)
@@ -1569,7 +1581,8 @@ const FlatCard = ({
 			role="button"
 			tabIndex={0}
 			aria-label={`Open ${service.title}`}
-			className="relative h-full w-full cursor-pointer overflow-hidden rounded-md outline-none select-none focus-visible:ring-2 focus-visible:ring-[#e8c476]/80"
+			// no grey tap flash, no iOS long-press callout on the cover
+			className="relative h-full w-full cursor-pointer overflow-hidden rounded-md outline-none select-none [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-[#e8c476]/80"
 			// one cheap static shadow (no filters)
 			style={{ boxShadow: "0 10px 22px rgba(0,0,0,0.55), 0 0 0 1px rgba(232,196,118,0.22)" }}
 			onKeyDown={activate(() => onOpen(index))}
@@ -1614,12 +1627,19 @@ const ServiceSheet = ({ service, index, onClose }: { service: Service; index: nu
 	const closeRef = useRef<HTMLButtonElement>(null)
 
 	useEffect(() => {
-		const prevOverflow = document.body.style.overflow
+		const body = document.body
+		const prevOverflow = body.style.overflow
+		const prevPad = body.style.paddingRight
 		const prevFocus = document.activeElement as HTMLElement | null
-		document.body.style.overflow = "hidden" // lock page scroll behind the sheet
+		// hiding a classic (non-overlay) scrollbar widens the page: pad by the same amount so the section
+		// behind the sheet doesn't re-measure and jump
+		const gutter = window.innerWidth - document.documentElement.clientWidth
+		body.style.overflow = "hidden" // lock page scroll behind the sheet
+		if (gutter > 0) body.style.paddingRight = `${gutter}px`
 		closeRef.current?.focus({ preventScroll: true })
 		return () => {
-			document.body.style.overflow = prevOverflow
+			body.style.overflow = prevOverflow
+			body.style.paddingRight = prevPad
 			prevFocus?.focus?.({ preventScroll: true })
 		}
 	}, [])
@@ -1636,7 +1656,7 @@ const ServiceSheet = ({ service, index, onClose }: { service: Service; index: nu
 			aria-modal="true"
 			aria-label={title}
 			// plain dark overlay: backdrop-blur is very expensive on mid-range phones
-			className="fixed inset-0 z-[1000] overflow-y-auto overscroll-contain bg-black/85"
+			className="fixed inset-0 z-[1000] overflow-y-auto overscroll-contain bg-black/85 [-webkit-tap-highlight-color:transparent]"
 			onClick={onClose}
 		>
 			<style>{SHEET_CSS}</style>
@@ -2048,6 +2068,7 @@ const SPOTS = [
 ]
 
 const PHONE_HEADER = 330
+const PHONE_HEADER_XS = 360 // very narrow phones (< 380px): the heading + hint wrap onto more lines
 const DESKTOP_HEADER = 380 // space reserved for the heading on tablet / desktop
 const DESKTOP_FOOTER = 320 // space reserved for the closing heading on tablet / desktop
 const PHONE_FOOTER = 280 // same, on phones
@@ -2055,6 +2076,7 @@ const PHONE_ROWS = Math.ceil(SERVICES.length / 2)
 
 function computeLayout(W: number) {
 	const narrow = W < 768
+	const phoneHeader = W < 380 ? PHONE_HEADER_XS : PHONE_HEADER
 	// phones: card width ~46% of the screen so two books fit side by side.
 	// wider: full size from 1280px up, shrinking smoothly down to MIN_UNIT.
 	const unit = narrow ? clamp((W * 0.46) / BASE_CARD_W, 0.45, 0.62) : clamp(W / 1280, MIN_UNIT, 1)
@@ -2066,10 +2088,10 @@ function computeLayout(W: number) {
 	const pitch = cardH * 0.82
 	const stagger = pitch * 0.2
 	const height = narrow
-	? Math.round(PHONE_HEADER + (PHONE_ROWS - 1) * pitch + cardH + 40 + PHONE_FOOTER)
-	: Math.round(DESKTOP_HEADER + cardH * 3.28 + DESKTOP_FOOTER)
-const freeY = Math.max(0, height - cardH)
-const rangeY = Math.max(0, height - DESKTOP_HEADER - DESKTOP_FOOTER - cardH)
+		? Math.round(phoneHeader + (PHONE_ROWS - 1) * pitch + cardH + 40 + PHONE_FOOTER)
+		: Math.round(DESKTOP_HEADER + cardH * 3.28 + DESKTOP_FOOTER)
+	const freeY = Math.max(0, height - cardH)
+	const rangeY = Math.max(0, height - DESKTOP_HEADER - DESKTOP_FOOTER - cardH)
 
 	const places = narrow
 		? SERVICES.map((_, i) => {
@@ -2077,10 +2099,10 @@ const rangeY = Math.max(0, height - DESKTOP_HEADER - DESKTOP_FOOTER - cardH)
 				const col = i % 2
 				return {
 					left: alone ? freeX / 2 : col ? freeX * 0.97 : freeX * 0.03,
-					top: PHONE_HEADER + Math.floor(i / 2) * pitch + (col && !alone ? stagger : 0),
+					top: phoneHeader + Math.floor(i / 2) * pitch + (col && !alone ? stagger : 0),
 				}
 			})
-			: SPOTS.map((s) => ({ left: s.x * freeX, top: DESKTOP_HEADER + s.y * rangeY }))
+		: SPOTS.map((s) => ({ left: s.x * freeX, top: DESKTOP_HEADER + s.y * rangeY }))
 
 	const spots = places.map(({ left, top }) => ({
 		left,
@@ -2313,13 +2335,15 @@ export default function DraggableCardDemo() {
 						/>
 					</svg>
 					<h2
-						className="max-w-4xl text-[40px] leading-[1.06] font-bold tracking-[-0.02em] text-balance md:text-7xl"
+						// phones: fluid size (30px on the smallest screens, 40px max); md and up keep the original text-7xl
+						className="max-w-4xl text-[length:clamp(30px,9.4vw,40px)] leading-[1.06] font-bold tracking-[-0.02em] text-balance md:text-7xl"
 						style={{
 							background: "linear-gradient(180deg, #ffffff 20%, #8196b6 100%)",
 							WebkitBackgroundClip: "text",
 							backgroundClip: "text",
 							color: "transparent",
-							filter: "drop-shadow(0 0 28px rgba(43,140,255,0.25))",
+							// lighter glow on the light path (a 28px blur on large clipped text is costly on phones)
+							filter: simple ? "drop-shadow(0 0 12px rgba(43,140,255,0.25))" : "drop-shadow(0 0 28px rgba(43,140,255,0.25))",
 						}}
 					>
 						ShivayTech Services
@@ -2347,37 +2371,34 @@ export default function DraggableCardDemo() {
 					What we do best.
 				</p>
 
-{/* closing heading (sits behind the books, like the top one) */}
-<footer className="pointer-events-none absolute inset-x-0 bottom-0 z-0 flex flex-col items-center px-6 pb-12 text-center md:pb-20">
-	<svg
-		aria-hidden
-		viewBox="0 0 100 100"
-		className="mb-5 h-10 w-10 md:mb-6 md:h-12 md:w-12"
-		style={{ filter: "drop-shadow(0 0 16px rgba(80,160,255,0.9))" }}
-	>
-		<defs>
-			<linearGradient id="sb-foot-g" x1="0" y1="0" x2="1" y2="1">
-				<stop offset="0" stopColor="#d6ecff" />
-				<stop offset="1" stopColor="#2b8cff" />
-			</linearGradient>
-		</defs>
-		<path
-			d="M50 4 C53 36 64 47 96 50 C64 53 53 64 50 96 C47 64 36 53 4 50 C36 47 47 36 50 4 Z"
-			fill="url(#sb-foot-g)"
-		/>
-	</svg>
-	<h2 className="max-w-4xl text-[40px] leading-[1.06] font-bold tracking-[-0.02em] text-balance md:text-7xl">
-		<span style={{ color: "#f4f7ff" }}>Why work with</span>
-		<br />
-		<span style={{ color: "#a9b8d6" }}>ShivayTech</span>
-	</h2>
-	<p className="mt-5 max-w-[34em] text-base leading-relaxed md:mt-6 md:text-xl" style={{ color: "#6f93d9" }}>
-		Six reasons, one table. Keep scrolling.
-	</p>
-</footer>
-
-
-
+				{/* closing heading (sits behind the books, like the top one) */}
+				<footer className="pointer-events-none absolute inset-x-0 bottom-0 z-0 flex flex-col items-center px-6 pb-12 text-center md:pb-20">
+					<svg
+						aria-hidden
+						viewBox="0 0 100 100"
+						className="mb-5 h-10 w-10 md:mb-6 md:h-12 md:w-12"
+						style={{ filter: "drop-shadow(0 0 16px rgba(80,160,255,0.9))" }}
+					>
+						<defs>
+							<linearGradient id="sb-foot-g" x1="0" y1="0" x2="1" y2="1">
+								<stop offset="0" stopColor="#d6ecff" />
+								<stop offset="1" stopColor="#2b8cff" />
+							</linearGradient>
+						</defs>
+						<path
+							d="M50 4 C53 36 64 47 96 50 C64 53 53 64 50 96 C47 64 36 53 4 50 C36 47 47 36 50 4 Z"
+							fill="url(#sb-foot-g)"
+						/>
+					</svg>
+					<h2 className="max-w-4xl text-[length:clamp(30px,9.4vw,40px)] leading-[1.06] font-bold tracking-[-0.02em] text-balance md:text-7xl">
+						<span style={{ color: "#f4f7ff" }}>Why work with</span>
+						<br />
+						<span style={{ color: "#a9b8d6" }}>ShivayTech</span>
+					</h2>
+					<p className="mt-5 max-w-[34em] text-base leading-relaxed md:mt-6 md:text-xl" style={{ color: "#6f93d9" }}>
+						Six reasons, one table. Keep scrolling.
+					</p>
+				</footer>
 
 				{layout &&
 					SERVICES.map((item, i) => {

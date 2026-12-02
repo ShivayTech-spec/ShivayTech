@@ -11,11 +11,12 @@ const IMAGE_SIZE = 1.5
 // The page is locked while the hero plays (wheel / touch / keys drive it), then normal scrolling is released.
 const SCROLL_DISTANCE = 250 // px of input the circle needs to open up
 const ZOOM_DISTANCE = 400 // extra px of input used to zoom the center circle over the screen
-const HOLD_DISTANCE = 600 // px of input AFTER the circle is fully open, before the zoom starts
-const TOTAL_SCROLL = SCROLL_DISTANCE + HOLD_DISTANCE + ZOOM_DISTANCE
+const HOLD_DISTANCE = 600 // px of input AFTER the circle is fully open, before the zoom starts (desktop; touch devices use a shorter hold inside the effect)
 const TILT = 10 // degrees, top leans away from the viewer
 const TOUCH_FORWARD = 4 // finger travel multiplier (scrolling down)
 const TOUCH_BACK = 6 // finger travel multiplier (scrolling back up)
+const TOUCH_HOLD_DISTANCE = 250 // shorter dead zone on touch devices
+const TOUCH_FRICTION = 0.92 // momentum decay per 16.7ms frame (lower = stops sooner)
 
 // SIZE OF THE BIG CENTER CIRCLE (px) - change this one number to resize it
 const CENTER_SIZE = 320
@@ -736,6 +737,41 @@ const HERO_CSS = `
 .hero-root .hero-cta-row{margin-top:10px}
 }
 
+/* touch: lets the browser skip waiting on JS. Only while the intro is locked (never once expanded, or page scroll would break) */
+.hero-root[data-locked]{touch-action:none}
+
+/* tablets */
+@media (min-width:600px) and (max-width:820px){
+.hero-root .hero-services,.hero-root .hero-cta-row{width:min(100%,460px)}
+.hero-root .hero-services-item{font-size:15px}
+.hero-root .hero-btn{height:50px;font-size:15px}
+}
+/* short phones (SE, small Androids): keep the text block from clipping */
+@media (max-width:820px) and (max-height:640px){
+.hero-root .hero-h1{font-size:clamp(20px,5.6vw,26px)}
+.hero-root .hero-services{margin-top:10px;padding:2px 6px}
+.hero-root .hero-services-item{padding:4px 6px;font-size:12px}
+.hero-root .hero-cta-row{margin-top:10px}
+.hero-root .hero-btn{height:42px}
+}
+/* landscape phones: one-row pill */
+@media (pointer:coarse) and (orientation:landscape) and (max-height:480px){
+.hero-root .hero-services{grid-template-columns:repeat(4,auto);width:auto;border-radius:999px}
+.hero-root .hero-services-item{padding:3px 8px;font-size:11px}
+.hero-root .hero-services-item svg{width:14px;height:14px}
+.hero-root .hero-services-item + .hero-services-item{border-left:1px solid rgba(198,213,234,.3)}
+.hero-root .hero-swoosh{display:none}
+.hero-root .hero-cta-row{width:min(100%,360px)}
+}
+/* touch devices: cards follow the finger directly, cheaper glows (same look, fewer shadow layers) */
+@media (pointer:coarse){
+.hero-root .hero-card{transition:none;box-shadow:0 0 12px rgba(255,255,255,.5)}
+.hero-root .hero-ring{transition:none;box-shadow:0 0 18px rgba(0,110,255,.5),inset 0 0 20px rgba(0,110,255,.25)}
+.hero-root .hero-emblem-glow{box-shadow:0 0 14px rgba(0,200,255,.85),0 0 34px rgba(0,143,255,.5)}
+.hero-root .hero-h-a{filter:drop-shadow(0 2px 3px rgba(0,0,0,.7))}
+.hero-root .hero-h-b{filter:drop-shadow(0 0 10px rgba(0,143,255,.8))}
+}
+
 /* LOW-END TIER: swap big blurs/filters for cheap shadows */
 .hero-root[data-tier="low"] .hero-ring{box-shadow:0 0 16px rgba(0,110,255,.5),inset 0 0 18px rgba(0,110,255,.25)}
 .hero-root[data-tier="low"] .hero-emblem-glow{box-shadow:0 0 14px rgba(0,200,255,.8),0 0 30px rgba(0,143,255,.45)}
@@ -837,9 +873,14 @@ export default function Hero({
 		const section = ref.current
 		if (!section) return
 
+		// touch devices get a shorter dead zone while the circle is open; desktop keeps the original values
+		const coarse = matchMedia("(pointer: coarse)").matches
+		const hold = coarse ? TOUCH_HOLD_DISTANCE : HOLD_DISTANCE
+		const total = SCROLL_DISTANCE + hold + ZOOM_DISTANCE
+
 		const layout = { scale: 1, vw: 1920, heroH: 1080 }
 		const last = { shift: NaN, v: NaN, zoom: NaN, open: NaN, fade: NaN, covered: false }
-		let v = 0 // wheel/touch driven "scroll" position, 0..TOTAL_SCROLL
+		let v = 0 // wheel/touch driven "scroll" position, 0..total
 		let expanded = false // true once fully zoomed -> page scrolls normally
 		let touchY = 0
 		let inView = true
@@ -875,7 +916,7 @@ export default function Hero({
 			if (v !== last.v || dirty) {
 				last.v = v
 				const open = Math.min(v / SCROLL_DISTANCE, 1)
-				const zoom = Math.min(Math.max((v - SCROLL_DISTANCE - HOLD_DISTANCE) / ZOOM_DISTANCE, 0), 1)
+				const zoom = Math.min(Math.max((v - SCROLL_DISTANCE - hold) / ZOOM_DISTANCE, 0), 1)
 				const fade = 1 - Math.min(zoom * 3, 1)
 
 				if (zoom !== last.zoom || dirty) {
@@ -920,7 +961,7 @@ export default function Hero({
 				els.ctaRow!.style.pointerEvents = heroFade > 0.1 ? "auto" : "none"
 
 				// once the video covers the screen the 3D scene is invisible -> stop rendering it
-				const isCovered = v >= TOTAL_SCROLL
+				const isCovered = v >= total
 				if (isCovered !== last.covered) setCovered((last.covered = isCovered))
 			}
 			dirty = false
@@ -965,12 +1006,13 @@ export default function Hero({
 
 		const setExpanded = (val: boolean) => {
 			expanded = val
+			section.toggleAttribute("data-locked", !val) // touch-action:none only while the intro is locked
 			syncBlocking()
 		}
 
 		const update = (next: number) => {
-			v = Math.min(Math.max(next, 0), TOTAL_SCROLL)
-			if (v >= TOTAL_SCROLL) setExpanded(true)
+			v = Math.min(Math.max(next, 0), total)
+			if (v >= total) setExpanded(true)
 			schedule()
 		}
 
@@ -985,8 +1027,20 @@ export default function Hero({
 			}
 		}
 
+		// touch: finger scrub + momentum (fling keeps the animation moving after you lift your finger)
+		let vel = 0 // input px per ms
+		let lastMoveT = 0
+		let glideRaf = 0
+		const stopGlide = () => {
+			cancelAnimationFrame(glideRaf)
+			glideRaf = 0
+		}
+
 		const onTouchStart = (e: TouchEvent) => {
+			stopGlide()
+			vel = 0
 			touchY = e.touches[0].clientY
+			lastMoveT = performance.now()
 		}
 
 		const onTouchMove = (e: TouchEvent) => {
@@ -999,13 +1053,27 @@ export default function Hero({
 				if (e.cancelable) e.preventDefault()
 			} else if (!expanded) {
 				if (e.cancelable) e.preventDefault()
-				update(v + dy * (dy < 0 ? TOUCH_BACK : TOUCH_FORWARD))
+				const input = dy * (dy < 0 ? TOUCH_BACK : TOUCH_FORWARD)
+				const now = performance.now()
+				vel = vel * 0.5 + (input / Math.max(now - lastMoveT, 1)) * 0.5
+				lastMoveT = now
+				update(v + input)
 				touchY = y
 			}
 		}
 
 		const onTouchEnd = () => {
 			touchY = 0
+			if (expanded || performance.now() - lastMoveT > 90 || Math.abs(vel) < 0.08) return
+			let t0 = performance.now()
+			const glide = (t: number) => {
+				const dt = Math.min(t - t0, 32)
+				t0 = t
+				vel *= TOUCH_FRICTION ** (dt / 16.667)
+				update(v + vel * dt)
+				glideRaf = !expanded && v > 0 && Math.abs(vel) > 0.03 ? requestAnimationFrame(glide) : 0
+			}
+			glideRaf = requestAnimationFrame(glide)
 		}
 
 		// keyboard users drive the hero too (otherwise the scroll lock would trap them)
@@ -1018,7 +1086,7 @@ export default function Hero({
 				: e.key === "ArrowUp" ? -80
 				: e.key === " " || e.key === "PageDown" ? 300
 				: e.key === "PageUp" ? -300
-				: e.key === "End" ? TOTAL_SCROLL
+				: e.key === "End" ? total
 				: 0
 			if (!step) return
 			e.preventDefault()
@@ -1036,7 +1104,7 @@ export default function Hero({
 			const a = (e.target as HTMLElement | null)?.closest?.("a[href^='#']")
 			if (!a) return
 			e.preventDefault()
-			update(TOTAL_SCROLL)
+			update(total)
 			const hash = a.getAttribute("href") || ""
 			requestAnimationFrame(() => {
 				try {
@@ -1074,6 +1142,7 @@ export default function Hero({
 		addEventListener("scroll", onScroll, { passive: true })
 		addEventListener("keydown", onKey)
 		document.addEventListener("visibilitychange", syncVideo)
+		section.setAttribute("data-locked", "")
 		syncBlocking()
 
 		// first paint of the DOM layer
@@ -1084,6 +1153,7 @@ export default function Hero({
 
 		return () => {
 			cancelAnimationFrame(raf)
+			stopGlide()
 			io.disconnect()
 			ro.disconnect()
 			cta?.removeEventListener("click", onCta)

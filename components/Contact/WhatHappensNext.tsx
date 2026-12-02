@@ -173,12 +173,14 @@ function Chars({ text, start = 0 }: { text: string; start?: number }) {
 
 function Stat({ to, suffix, label }: { to: number; suffix: string; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [v, setV] = useState(0);
+  const numRef = useRef<HTMLSpanElement>(null);
+
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    const num = numRef.current;
+    if (!el || !num) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setV(to);
+      num.textContent = String(to);
       return;
     }
     let raf = 0;
@@ -189,9 +191,10 @@ function Stat({ to, suffix, label }: { to: number; suffix: string; label: string
         started = true;
         io.disconnect();
         const t0 = performance.now();
+        // writes straight to the DOM: zero React re-renders during the count-up
         const step = (t: number) => {
           const p = Math.min(1, (t - t0) / 1600);
-          setV(Math.round(to * (1 - Math.pow(1 - p, 3))));
+          num.textContent = String(Math.round(to * (1 - Math.pow(1 - p, 3))));
           if (p < 1) raf = requestAnimationFrame(step);
         };
         raf = requestAnimationFrame(step);
@@ -207,7 +210,7 @@ function Stat({ to, suffix, label }: { to: number; suffix: string; label: string
   return (
     <div className="wn-stat" ref={ref}>
       <b>
-        {v}
+        <span ref={numRef}>0</span>
         {suffix}
       </b>
       <span>{label}</span>
@@ -402,6 +405,8 @@ export default function WhatHappensNext() {
   const trackRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
   const tourRef = useRef(-1);
+  const inViewRef = useRef(true);
+  const activeRef = useRef(-1);
 
   const [open, setOpen] = useState<number[]>([0]);
   const [active, setActive] = useState(-1); // from scrolling
@@ -410,10 +415,12 @@ export default function WhatHappensNext() {
 
   const cur = tour >= 0 ? tour : active;
 
-  /* reveal once (adds .wn-in) + keep scenes running only while visible (.wn-vis) */
+  /* reveal once (adds .wn-in) + keep scenes running only while visible (.wn-vis)
+     + pause every CSS animation of the section while it is off-screen (.wn-paused) */
   useEffect(() => {
     const root = secRef.current;
     if (!root) return;
+    const small = window.matchMedia("(max-width:900px)").matches;
     const revs = Array.from(root.querySelectorAll(".wn-rev"));
     const scenes = Array.from(root.querySelectorAll(".wn-scene-col"));
     const io = new IntersectionObserver(
@@ -424,7 +431,7 @@ export default function WhatHappensNext() {
             io.unobserve(e.target);
           }
         }),
-      { threshold: 0.15 }
+      { threshold: small ? 0.08 : 0.15, rootMargin: small ? "0px 0px -4% 0px" : "0px" }
     );
     revs.forEach((el) => io.observe(el));
     const vis = new IntersectionObserver(
@@ -433,9 +440,18 @@ export default function WhatHappensNext() {
       { threshold: 0.05 }
     );
     scenes.forEach((el) => vis.observe(el));
+    const sec = new IntersectionObserver(
+      ([e]) => {
+        inViewRef.current = e.isIntersecting;
+        root.classList.toggle("wn-paused", !e.isIntersecting);
+      },
+      { threshold: 0, rootMargin: "120px 0px 120px 0px" }
+    );
+    sec.observe(root);
     return () => {
       io.disconnect();
       vis.disconnect();
+      sec.disconnect();
     };
   }, []);
 
@@ -446,25 +462,33 @@ export default function WhatHappensNext() {
     let raf = 0;
     const update = () => {
       raf = 0;
-      if (tourRef.current >= 0) return;
+      if (tourRef.current >= 0 || !inViewRef.current) return;
       const anchor = window.innerHeight * 0.55;
+
+      // read everything first, then write (no forced layout)
       const r = track.getBoundingClientRect();
       const p = Math.min(1, Math.max(0, (anchor - r.top) / r.height));
-      track.style.setProperty("--p", p.toFixed(4));
       let a = -1;
-      rowRefs.current.forEach((el, i) => {
-        if (!el) return;
+      const rows = rowRefs.current;
+      for (let i = 0; i < rows.length; i++) {
+        const el = rows[i];
+        if (!el) continue;
         const b = el.getBoundingClientRect();
         if (b.top + b.height * 0.35 < anchor) a = i;
-      });
-      setActive((prev) => (prev === a ? prev : a));
+      }
+
+      track.style.setProperty("--p", p.toFixed(4));
+      if (a !== activeRef.current) {
+        activeRef.current = a;
+        setActive(a);
+      }
     };
     const onScroll = () => {
       if (!raf) raf = requestAnimationFrame(update);
     };
     update();
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
+    window.addEventListener("resize", onScroll, { passive: true });
     return () => {
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
@@ -491,6 +515,7 @@ export default function WhatHappensNext() {
 
     const next = window.setTimeout(() => {
       if (tour >= STEPS.length - 1) {
+        activeRef.current = STEPS.length - 1;
         setActive(STEPS.length - 1);
         setTour(-1);
       } else setTour(tour + 1);
@@ -847,6 +872,9 @@ const CSS = `
 .wn-orb2{width:min(640px,86vw);aspect-ratio:1;right:-14%;top:52%;background:radial-gradient(circle,rgba(124,58,237,.2),transparent 65%);animation:wn-drift 19s ease-in-out -6s infinite reverse}
 @keyframes wn-drift{0%,100%{transform:translate3d(0,0,0) scale(1)}33%{transform:translate3d(46px,-34px,0) scale(1.08)}66%{transform:translate3d(-34px,28px,0) scale(.95)}}
 
+/* every CSS animation sleeps while the section is off-screen */
+.wn-paused *,.wn-paused *::before,.wn-paused *::after{animation-play-state:paused!important}
+
 .wn-dust{position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden}
 .wn-dust i{position:absolute;bottom:-12px;border-radius:50%;background:#93c5fd;box-shadow:0 0 8px #60a5fa;opacity:0;animation:wn-rise linear infinite}
 @keyframes wn-rise{0%{opacity:0;transform:translate3d(0,0,0)}10%{opacity:.8}90%{opacity:.5}100%{opacity:0;transform:translate3d(30px,-110vh,0)}}
@@ -888,6 +916,7 @@ const CSS = `
 .wn-c{display:inline-block;opacity:0;transform:translateY(.6em) scale(.9);filter:blur(8px);transform-origin:50% 100%}
 .wn-in .wn-c{animation:wn-char .9s cubic-bezier(.2,.8,.2,1) forwards;animation-delay:calc(.2s + var(--i) * .035s)}
 @keyframes wn-char{to{opacity:1;transform:none;filter:blur(0)}}
+@keyframes wn-char-m{to{opacity:1;transform:none}}
 .wn-l1 .wn-c{color:#fafafa}
 .wn-l2{filter:drop-shadow(0 0 26px rgba(59,130,246,.35))}
 .wn-l2 .wn-c{
@@ -939,6 +968,7 @@ const CSS = `
 .wn-stat b{display:block;font-size:clamp(24px,3.2vw,38px);font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;
   background:linear-gradient(180deg,#fff,#93c5fd);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent}
 .wn-stat span{display:block;margin-top:4px;font-size:12px;color:#8b93a7;font-weight:600}
+.wn-stat b span{display:inline;margin:0;font-size:inherit;color:inherit;font-weight:inherit}
 
 .wn-phases{margin-top:26px}
 .wn-ph-bar{display:flex;gap:6px}
@@ -1089,6 +1119,7 @@ const CSS = `
 }
 .sc *{animation-play-state:paused!important}
 .wn-scene-col.wn-vis .sc *{animation-play-state:running!important}
+.wn-paused .wn-scene-col.wn-vis .sc *{animation-play-state:paused!important}
 .wn-row:not(.wn-on) .sc{filter:saturate(.7) brightness(.85)}
 .sc{transition:filter .5s}
 
@@ -1251,24 +1282,117 @@ const CSS = `
 .wn-cta-in p{position:relative;margin:0 0 28px;font-size:clamp(15px,1.5vw,18px);color:#a1a1aa;font-weight:500}
 .wn-cta-btns{position:relative;display:flex;flex-wrap:wrap;gap:14px;justify-content:center}
 
-/* ---------- responsive ---------- */
+/* ================================================================== */
+/*  TABLET + MOBILE                                                    */
+/* ================================================================== */
 @media (max-width:900px){
+  .wn-sec{
+    -webkit-tap-highlight-color:transparent;
+    -webkit-text-size-adjust:100%;text-size-adjust:100%;
+    touch-action:manipulation;                      /* native vertical scroll, no double-tap delay */
+    scroll-margin-top:64px;
+  }
+  .wn-wrap{
+    padding-left:max(clamp(18px,4.5vw,64px),env(safe-area-inset-left,0px));
+    padding-right:max(clamp(18px,4.5vw,64px),env(safe-area-inset-right,0px));
+  }
+
+  /* ----- layout ----- */
   .wn-stats{grid-template-columns:repeat(2,1fr)}
   .wn-stat:nth-child(3){border-left:0}
   .wn-stat:nth-child(n+3){border-top:1px solid rgba(96,165,250,.16)}
   .wn-line{left:28px}
-  .wn-comet{left:28px}
   .wn-end{left:28px}
   @keyframes wn-float{0%,100%{transform:translate(-50%,0)}50%{transform:translate(-50%,-6px)}}
   .wn-row,.wn-flip{grid-template-columns:56px minmax(0,1fr);column-gap:14px;align-items:start}
   .wn-node-col{grid-column:1;grid-row:1 / span 2;align-self:start;padding-top:18px}
   .wn-card-col,.wn-flip .wn-card-col{grid-column:2;grid-row:1;padding:0}
   .wn-scene-col,.wn-flip .wn-scene-col{grid-column:2;grid-row:2;padding:16px 0 0}
-  .wn-card-col.wn-rev,.wn-scene-col.wn-rev{transform:translateY(30px)}
+  .wn-card-col.wn-rev,.wn-scene-col.wn-rev{transform:translate3d(0,26px,0)}
+  .wn-card-col.wn-rev.wn-in,.wn-scene-col.wn-rev.wn-in{transform:none}
+  .wn-rev{transition:opacity .6s ease,transform .7s cubic-bezier(.2,.7,.2,1)}
+  .wn-rev.wn-in{will-change:auto}
   .wn-node{width:56px;height:56px}
   .wn-n-core{width:48px;height:48px;font-size:13px}
   .wn-cta-orbits span:nth-child(3){display:none}
+
+  /* ----- scroll-linked line: GPU transforms only (no layout per scroll frame) ----- */
+  .wn-fill{
+    height:100%;transform-origin:50% 0;
+    transform:scaleY(var(--p));transition:none;
+    will-change:transform;animation:none;
+    background:linear-gradient(180deg,#3b82f6,#a78bfa,#38bdf8);
+    box-shadow:0 0 10px rgba(96,165,250,.7);
+  }
+  .wn-comet{
+    top:0;height:100%;transition:none;
+    transform:translate3d(0,calc(var(--p) * 100%),0);will-change:transform;
+  }
+  .wn-comet i{box-shadow:0 0 14px 4px rgba(96,165,250,.9)}
+  .wn-comet i::before{height:56px}
+  .wn-comet i::after{animation:none;opacity:.5;transform:scale(1.3)}
+
+  /* ----- lighter effects (no blur / filters / big rotations) ----- */
+  .wn-c{filter:none}
+  .wn-in .wn-c{animation-name:wn-char-m;animation-duration:.7s}
+  .wn-l2{filter:none}
+  .wn-swoosh path{filter:none}
+  .wn-orb{filter:none}
+  .wn-orb1,.wn-orb2{animation:none}
+  .wn-orb2{display:none}
+  .wn-dust i:nth-child(n+7){display:none}
+  .wn-shoots span:nth-child(n+2){display:none}
+  .wn-btn-primary::before{animation-duration:5s}
+  .wn-card{filter:none;box-shadow:0 14px 40px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.07);opacity:.78}
+  .wn-on .wn-card{opacity:1}
+  .wn-card{transition:border-color .4s,box-shadow .4s,opacity .4s}
+  .wn-cur .wn-card{box-shadow:0 14px 44px rgba(0,0,0,.5),0 0 34px rgba(var(--rgb),.28),inset 0 1px 0 rgba(255,255,255,.1)}
+  .wn-cur .wn-card::before{animation:none;display:none}
+  .wn-n-orbit{animation-duration:9s}
+  .wn-n-wave2{display:none}
+  .wn-row:not(.wn-on) .sc{filter:none}
+  .sc{transition:none;box-shadow:0 12px 34px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.07);contain:layout paint}
+  .sc::before{filter:none}
+  .s6-flame{filter:none}
+  .s1-plane{filter:none}
+  .wn-cta-frame{box-shadow:0 18px 50px rgba(0,0,0,.5)}
+  .wn-cta-frame::before{animation:none}
+  .wn-cta-orbits span{animation:none}
+  .wn-cta-orbits span:nth-child(2){display:none}
+
+  /* ----- touch devices: no sticky hover states ----- */
+  .wn-card:hover{transform:none}
+  .wn-card:hover .wn-emoji{transform:none}
+  .wn-cur .wn-emoji{transform:rotate(-8deg) scale(1.1)}
+  .wn-btn-primary:hover{transform:none}
+  .wn-more-btn:hover{transform:none}
+
+  /* ----- comfortable touch targets ----- */
+  .wn-btn,.wn-more-btn{min-height:44px}
+  .wn-q button{min-height:56px}
 }
+
+@media (max-width:640px){
+  .wn-sec{padding-top:64px;padding-bottom:64px}
+  .wn-h2{margin:18px 0 14px}
+  .wn-lead{margin-bottom:22px}
+  .wn-sum{margin-top:34px;margin-bottom:40px}
+  .wn-stat{padding:16px 10px}
+  .wn-row{padding:14px 0}
+  .wn-card{border-radius:22px;padding:20px 18px}
+  .wn-bignum{font-size:60px;right:14px}
+  .wn-emoji{width:48px;height:48px;font-size:23px;border-radius:14px}
+  .wn-card p{font-size:14px;line-height:1.7}
+  .sc{height:216px;border-radius:22px}
+  .wn-q button{padding:16px 18px;font-size:15px}
+  .wn-a p{padding:0 18px}
+  .wn-q-open .wn-a p{padding:0 18px 18px}
+  .wn-faq{margin-top:52px}
+  .wn-cta{margin-top:52px}
+  .wn-cta-frame{border-radius:26px}
+  .wn-cta-in{border-radius:25px}
+}
+
 @media (max-width:560px){
   .wn-more-in{grid-template-columns:1fr}
   .wn-tools{flex-direction:column;align-items:stretch;width:100%}
@@ -1277,7 +1401,46 @@ const CSS = `
   .wn-cta-btns .wn-btn{width:100%}
   .wn-ph-lab b{font-size:11px}
   .wn-ph-lab em{font-size:10px}
-  .wn-cta-orbits span:nth-child(2){display:none}
+  .wn-cta-orbits{display:none}
+}
+
+@media (max-width:420px){
+  .wn-ph-bar,.wn-ph-lab{gap:4px}
+  .wn-ph-lab b{font-size:10px;letter-spacing:-.01em}
+  .wn-ph-lab em{font-size:9.5px}
+  .wn-ph-lab span{overflow:visible}
+}
+
+/* small phones (iPhone SE, Galaxy A-series, etc.) */
+@media (max-width:380px){
+  .wn-wrap{padding-left:max(14px,env(safe-area-inset-left,0px));padding-right:max(14px,env(safe-area-inset-right,0px))}
+  .wn-h2{font-size:clamp(2.1rem,11vw,2.4rem)}
+  .wn-row,.wn-flip{grid-template-columns:44px minmax(0,1fr);column-gap:10px}
+  .wn-line,.wn-end{left:22px}
+  .wn-node{width:46px;height:46px}
+  .wn-n-core{width:40px;height:40px;font-size:12px}
+  .wn-card{padding:18px 15px}
+  .wn-card h3{font-size:20px}
+  .wn-card-top{gap:11px}
+  .wn-time{font-size:11.5px;padding:4px 10px}
+  .wn-stat b{font-size:22px}
+  .wn-stat span{font-size:11px}
+  .wn-btn{font-size:14.5px}
+  .wn-btn-in{padding:14px 20px}
+  .wn-q button{font-size:14.5px;padding:15px 16px}
+  .sc{height:200px}
+  .s4-doc{width:62%}
+  .s1-card{width:46%;padding:11px}
+  .s3-av{width:52px;height:52px}
+  .s3-wave{gap:3px}
+  .s3-wave i{width:3px}
+  .s5-win{inset:14px 5%}
+}
+
+/* phones in landscape */
+@media (max-width:900px) and (orientation:landscape) and (max-height:520px){
+  .wn-sec{padding-top:56px;padding-bottom:56px}
+  .sc{height:200px}
 }
 
 @media (prefers-reduced-motion:reduce){

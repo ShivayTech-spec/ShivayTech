@@ -4,7 +4,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 
 /* ---------------------------------------------------------------
-   WorkHero — "Our Work" page hero for ShivayTech   (prefix: wk-)
+   WorkHero — "Our Work" page hero for ShivayTech   (prefix: wk-)   [mobile-optimised]
 
    Layout: text on the left ("Our work" pill, heading, subtext, buttons),
            the hanging project hangar beside it. Below 1024px it stacks.
@@ -21,6 +21,8 @@ import { createPortal } from "react-dom";
    Speed:  physics runs in one rAF loop writing transforms straight to the DOM
            (no React re-render per frame) and sleeps when still. Starfield,
            autoplay and CSS animations pause off-screen. Cards are pure CSS.
+           On phones: fewer stars at ~30fps, no decorative infinite animations,
+           lighter shadows, height-only resizes (browser bars) ignored.
    Mobile: below ~900px of rail width it becomes a swipe carousel.
 ---------------------------------------------------------------- */
 
@@ -83,6 +85,7 @@ const COUPLE = 0.035;
 const HANG = 0.3; // share of the swing taken by the hook
 const INTERVAL = 2800;
 const BARS = [0.92, 0.96, 0.8];
+const LITE_MQ = "(max-width: 1024px), (hover: none)"; // phones, tablets, touch devices
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const rest = (i: number) => -9 - ((i * 5 + 3) % 7);
@@ -114,18 +117,24 @@ function Stars() {
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const mq = window.matchMedia(LITE_MQ);
+    let lite = mq.matches;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    let w = 0, h = 0, raf = 0, running = false;
+    let w = 0, h = 0, lastW = 0, lastT = 0, raf = 0, running = false;
     type Star = { x: number; y: number; r: number; a: number; s: number; blue: boolean; vy: number };
     let stars: Star[] = [];
 
     const resize = () => {
+      lite = mq.matches;
       const rect = canvas.getBoundingClientRect();
+      // mobile browser bars show/hide fire resize while scrolling: ignore height-only changes
+      if (lite && lastW && Math.abs(rect.width - lastW) < 1) return;
+      lastW = rect.width;
+      const dpr = Math.min(window.devicePixelRatio || 1, lite ? 1.5 : 2);
       w = rect.width; h = rect.height;
       canvas.width = w * dpr; canvas.height = h * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const count = Math.min(Math.floor((w * h) / 6500), 240);
+      const count = lite ? Math.min(Math.floor((w * h) / 11000), 90) : Math.min(Math.floor((w * h) / 6500), 240);
       stars = Array.from({ length: count }, () => {
         const blue = Math.random() < 0.22;
         return {
@@ -136,28 +145,36 @@ function Stars() {
         };
       });
     };
-    const draw = () => {
+    const draw = (t?: number) => {
+      if (t !== undefined && lite && t - lastT < 30) { // ~30fps on phones
+        if (running && !reduce) raf = requestAnimationFrame(draw);
+        return;
+      }
+      if (t !== undefined) lastT = t;
+      const k = lite ? 2 : 1;
       ctx.clearRect(0, 0, w, h);
       for (const st of stars) {
-        st.a += st.s; st.y += st.vy;
+        st.a += st.s * k; st.y += st.vy * k;
         if (st.y < -4) st.y = h + 4;
         const tw = 0.55 + Math.sin(st.a) * 0.45;
         if (st.blue) {
-          ctx.fillStyle = `rgba(40,140,255,${0.06 + tw * 0.1})`; // cheap halo instead of shadowBlur
-          ctx.beginPath(); ctx.arc(st.x, st.y, st.r * 3.2, 0, Math.PI * 2); ctx.fill();
+          if (!lite) {
+            ctx.fillStyle = `rgba(40,140,255,${0.06 + tw * 0.1})`; // cheap halo instead of shadowBlur
+            ctx.beginPath(); ctx.arc(st.x, st.y, st.r * 3.2, 0, Math.PI * 2); ctx.fill();
+          }
           ctx.fillStyle = `rgba(110,185,255,${0.4 + tw * 0.55})`;
         } else ctx.fillStyle = `rgba(220,232,255,${0.2 + tw * 0.7})`;
         ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2); ctx.fill();
       }
       if (running && !reduce) raf = requestAnimationFrame(draw);
     };
-    const start = () => { if (!running) { running = true; draw(); } };
+    const start = () => { if (!running) { running = true; raf = requestAnimationFrame(draw); } };
     const stop = () => { running = false; cancelAnimationFrame(raf); };
 
     resize(); draw();
     let rt = 0;
     const onResize = () => { clearTimeout(rt); rt = window.setTimeout(() => { resize(); if (!running) draw(); }, 120); };
-    window.addEventListener("resize", onResize);
+    window.addEventListener("resize", onResize, { passive: true });
     let visible = true;
     const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (visible && !reduce && !document.hidden) start(); else stop(); }, { threshold: 0.01 });
     io.observe(canvas);
@@ -611,7 +628,7 @@ function ProjectRail({ items, contactHref, autoplay }: { items: WorkProject[]; c
   React.useEffect(() => {
     if (!playing || reduced || openIndex !== null || count === 0 || !size.width) return;
     let t = window.setTimeout(function adv() {
-      if (live.current.inView) {
+      if (live.current.inView && !document.hidden) {
         const cur = live.current.active;
         choose(cur === null ? 0 : (cur + 1) % live.current.count);
       }
@@ -903,7 +920,7 @@ const css = `
   background:linear-gradient(180deg,#03050f,#000 70%);
 }
 .wk *,.wk *::before,.wk *::after{box-sizing:border-box}
-.wk__stars{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+.wk__stars{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
 .wk__meteor{position:absolute;z-index:-1;width:130px;height:1.5px;border-radius:2px;pointer-events:none;opacity:0;
   background:linear-gradient(90deg,#fff,rgba(123,188,255,.6) 40%,transparent);animation:wk-meteor 9s linear infinite}
 .wk__meteor--1{top:9%;left:66%;animation-delay:2.5s}
@@ -1057,7 +1074,7 @@ const css = `
 .wk__cap-stats em{font-style:normal;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--silver-dim)}
 .wk__cap-stats b{font-size:14px;color:#cfe6ff}
 .wk__pager{display:flex;justify-content:center;gap:6px;margin-top:2px}
-.wk__pager button{height:6px;width:6px;padding:0;border:0;border-radius:99px;background:rgba(223,232,246,.25);cursor:pointer;transition:width .3s ease,background-color .3s ease}
+.wk__pager button{position:relative;height:6px;width:6px;padding:0;border:0;border-radius:99px;background:rgba(223,232,246,.25);cursor:pointer;transition:width .3s ease,background-color .3s ease}
 .wk__pager button[data-on="true"]{width:24px;background:var(--blue-soft)}
 
 /* ---- detail modal ---- */
@@ -1131,5 +1148,80 @@ const css = `
 }
 @media (prefers-reduced-motion:reduce){
   .wk *,.wk *::before,.wk *::after,.wkd *{animation:none!important;transition:none!important}
+}
+
+/* ====================================================================
+   MOBILE: touch, scrolling and performance.
+   Everything below sits inside media queries, so the desktop view is untouched.
+   ==================================================================== */
+
+/* ---------- tablets and phones ---------- */
+@media (max-width:1024px){
+  .wk{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+  .wk a,.wk button{touch-action:manipulation}
+  .wk__stage{touch-action:pan-y}
+
+  /* no endless decorative animations while the user scrolls */
+  .wk__meteor{display:none}
+  .wk__orbit{animation:none}
+  .wk__btn--p::after{display:none;animation:none}
+  .wk__hook::before,.wk__bar::before,.wk__bracket::after,.wk__labels i,.wk__pill i{animation:none}
+
+  /* lighter paint */
+  .wk__planet{opacity:.4;box-shadow:none}
+  .wk__pill{box-shadow:0 0 14px -8px rgba(43,140,255,.6)}
+  .wk__btn--p{box-shadow:0 0 0 1px rgba(123,188,255,.35) inset,0 8px 22px -10px rgba(43,140,255,.8)}
+  .wk__btn--g{box-shadow:none}
+  .wk-art{box-shadow:0 10px 22px -12px rgba(0,0,0,.95)}
+  .wk__slot[data-front] .wk-art{box-shadow:0 12px 26px -12px rgba(0,0,0,.95),0 0 18px -6px rgba(43,140,255,.7)}
+  .wk-planet{box-shadow:inset -9cqw -7cqw 13cqw rgba(0,0,12,.8)}
+  .wk__bar{box-shadow:0 1px 0 rgba(255,255,255,.14),0 6px 12px -6px rgba(0,0,0,.9)}
+  .wk__hook{box-shadow:none}
+  .wk__slot[data-front] .wk-galaxy i{animation:none}
+
+  /* modal */
+  .wkd{overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+  .wkd__shadow{filter:none;background:radial-gradient(closest-side,rgba(43,140,255,.28),transparent 100%)}
+  .wkd__x{min-height:44px;padding:8px 16px;top:calc(10px + env(safe-area-inset-top,0px))}
+  .wkd__tog button{min-height:40px}
+  .wkd .wk__btn{min-height:48px}
+
+  /* bigger touch area for the carousel dots */
+  .wk__pager{gap:10px}
+  .wk__pager button::before{content:"";position:absolute;inset:-14px -6px}
+}
+
+/* ---------- touch screens: no sticky hover effects ---------- */
+@media (hover:none){
+  .wk__btn:active{opacity:.88}
+}
+
+/* ---------- phones ---------- */
+@media (max-width:560px){
+  .wk{padding-bottom:44px}
+  .wk__layout{gap:28px}
+  .wk__labels{left:30px;right:30px;letter-spacing:.12em}
+  .wk__cap{padding-top:14px}
+  .wk__cap-hint{padding:0 12px}
+  .wkd{padding:68px 16px calc(24px + env(safe-area-inset-bottom,0px))}
+}
+
+/* ---------- small phones ---------- */
+@media (max-width:400px){
+  .wk{--pad:18px}
+  .wk__h1{font-size:2.35rem}
+  .wk__pill{font-size:13px;padding:9px 16px}
+  .wk__sub{font-size:1rem}
+  .wk__labels{font-size:9px;left:26px;right:26px}
+  .wk__cap-name{font-size:14px}
+  .wk__cap-stats li{padding:5px 10px}
+  .wk__cap-stats b{font-size:13px}
+}
+
+/* ---------- short landscape phones ---------- */
+@media (max-width:1024px) and (orientation:landscape) and (max-height:520px){
+  .wk{min-height:auto;padding-top:80px;padding-bottom:40px}
+  .wkd{padding:56px 18px 16px}
+  .wkd__fig{height:min(76svh,420px)}
 }
 `;

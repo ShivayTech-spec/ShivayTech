@@ -153,12 +153,15 @@ const STARS: [number, number][] = [
 /*  SMALL PIECES                                                       */
 /* ================================================================== */
 
+/* reveals once when scrolled into view (a smaller threshold on small screens so the
+   tall stacked columns still trigger reliably) */
 function useReveal<T extends HTMLElement>() {
   const ref = useRef<T>(null);
   const [shown, setShown] = useState(false);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    const small = window.matchMedia("(max-width: 980px)").matches;
     const io = new IntersectionObserver(
       ([e]) => {
         if (e.isIntersecting) {
@@ -166,12 +169,34 @@ function useReveal<T extends HTMLElement>() {
           io.disconnect();
         }
       },
-      { threshold: 0.1 }
+      { threshold: small ? 0.03 : 0.1 }
     );
     io.observe(el);
     return () => io.disconnect();
   }, []);
   return { ref, shown };
+}
+
+/* true while the section is on (or close to) the screen. Used to pause every
+   animation and the space backdrop when the section is far off-screen, so the rest
+   of the page scrolls with zero extra work from this section. */
+function useInView<T extends HTMLElement>(margin = "600px") {
+  const ref = useRef<T>(null);
+  const [inView, setInView] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setInView(true);
+      return;
+    }
+    const io = new IntersectionObserver(([e]) => setInView(e.isIntersecting), {
+      rootMargin: `${margin} 0px ${margin} 0px`,
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [margin]);
+  return { ref, inView };
 }
 
 /* letter-by-letter blur-in heading */
@@ -199,6 +224,33 @@ function Chars({ text, start = 0 }: { text: string; start?: number }) {
   );
 }
 
+/* heading owns the rotating-word state, so the swap every 2.4s re-renders only this
+   tiny piece and never the whole form */
+const Heading = React.memo(function Heading({ active }: { active: boolean }) {
+  const [word, setWord] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const id = window.setInterval(() => setWord((n) => (n + 1) % WORDS.length), 2400);
+    return () => window.clearInterval(id);
+  }, [active]);
+
+  return (
+    <h2 className="cf-h2" aria-label={`Tell us about your ${WORDS[word]}`}>
+      <span className="cf-l1" aria-hidden="true">
+        <Chars text="Tell us about" />
+      </span>
+      <span className="cf-l2" aria-hidden="true">
+        <Chars text="your" start={13} />{" "}
+        <span className="cf-wordbox">
+          <span key={word} className="cf-word">
+            {WORDS[word]}
+          </span>
+        </span>
+      </span>
+    </h2>
+  );
+});
+
 /* card frame with the rotating glow border (no cursor effects) */
 function Tilt({ children }: { children: ReactNode }) {
   return <div className="cf-tilt">{children}</div>;
@@ -225,6 +277,141 @@ function useEased(target: number) {
   }, [target]);
   return n;
 }
+
+/* the eased counter lives here, so its per-frame updates never re-render the form */
+function PlanetText({ pct, status }: { pct: number; status: string }) {
+  const shownPct = useEased(pct);
+  return (
+    <span className="cf-pl-txt">
+      <b>
+        {status === "done" ? (
+          "✓"
+        ) : (
+          <>
+            {shownPct}
+            <small>%</small>
+          </>
+        )}
+      </b>
+      <em>
+        {status === "done" ? "sent" : status === "sending" ? "sending" : pct === 100 ? "ready" : "complete"}
+      </em>
+    </span>
+  );
+}
+
+/* live progress planet: the ring fills with the form, the planet reacts to sending / done */
+const Orbit = React.memo(function Orbit({ pct, status }: { pct: number; status: string }) {
+  const ringPct = status === "done" ? 100 : pct;
+  return (
+    <div className={`cf-orbit cf-o-${status} ${pct === 100 ? "cf-o-full" : ""}`} aria-hidden="true">
+      <span className="cf-pr-glow" />
+      {STARS.map(([x, y], i) => (
+        <span
+          key={i}
+          className="cf-st"
+          style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${i * 0.5}s` }}
+        />
+      ))}
+
+      <svg className="cf-pr-svg" viewBox="0 0 240 240">
+        <defs>
+          <linearGradient id="cf-pg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" style={{ stopColor: "var(--a)" }} />
+            <stop offset="1" style={{ stopColor: "var(--b)" }} />
+          </linearGradient>
+        </defs>
+        <circle className="cf-pr-ticks" cx="120" cy="120" r="109" />
+        <circle className="cf-pr-track" cx="120" cy="120" r={RING_R} />
+        <circle
+          className="cf-pr-arc"
+          cx="120"
+          cy="120"
+          r={RING_R}
+          stroke="url(#cf-pg)"
+          strokeDasharray={`${(RING_C * ringPct) / 100} ${RING_C}`}
+          style={{ opacity: ringPct > 0 ? 1 : 0 }}
+        />
+      </svg>
+      <span
+        className="cf-pr-head"
+        style={{ transform: `rotate(${ringPct * 3.6}deg)`, opacity: ringPct > 0 ? 1 : 0 }}
+      >
+        <i />
+      </span>
+
+      <span className="cf-sat cf-sat1">
+        <i />
+      </span>
+      <span className="cf-sat cf-sat2">
+        <i />
+      </span>
+
+      <span className="cf-rg cf-rg-back" />
+      <span className="cf-pl">
+        <span className="cf-pl-surf" />
+        <span className="cf-pl-hl" />
+        <PlanetText pct={pct} status={status} />
+      </span>
+      <span className="cf-rg cf-rg-front" />
+    </div>
+  );
+});
+
+/* steps light up as the form fills */
+const Steps = React.memo(function Steps({
+  pct,
+  status,
+  fill,
+}: {
+  pct: number;
+  status: string;
+  fill: number;
+}) {
+  return (
+    <div className="cf-steps" role="list" style={{ "--p": `${fill}%` } as CSSProperties}>
+      <span className="cf-line" aria-hidden="true">
+        <i />
+      </span>
+      {STEPS.map((s, i) => {
+        const on =
+          i === 0
+            ? pct > 0 || status === "done"
+            : i === 1
+            ? pct === 100 || status === "done"
+            : status === "done";
+        return (
+          <div key={s.t} role="listitem" className={`cf-step ${on ? "cf-step-on" : ""}`}>
+            <span className="cf-num">{i + 1}</span>
+            <div>
+              <b>{s.t}</b>
+              <p>{s.d}</p>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+const Marquee = React.memo(function Marquee() {
+  return (
+    <div className="cf-marquee" aria-hidden="true">
+      <div className="cf-mq-track">
+        {[0, 1].map((k) => (
+          <div key={k} className="cf-mq-set">
+            {MARQUEE.map((m) => (
+              <span key={`${k}-${m}`}>
+                {m}
+                <em>✦</em>
+              </span>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+});
 
 function Svg({ children, size = 18 }: { children: ReactNode; size?: number }) {
   return (
@@ -372,19 +559,19 @@ function Ctl({
 }
 
 function Confetti() {
-  const pieces = useMemo(
-    () =>
-      Array.from({ length: 44 }, (_, i) => ({
-        l: Math.random() * 100,
-        dl: Math.random() * 0.5,
-        du: 1.8 + Math.random() * 1.6,
-        r: Math.random() * 360,
-        x: (Math.random() - 0.5) * 140,
-        c: ["#60a5fa", "#a78bfa", "#34d399", "#fbbf24", "#f472b6", "#e0f2fe"][i % 6],
-        w: 6 + Math.random() * 6,
-      })),
-    []
-  );
+  const pieces = useMemo(() => {
+    /* fewer pieces on phones: same celebration, much less to animate */
+    const count = typeof window !== "undefined" && window.innerWidth <= 620 ? 22 : 44;
+    return Array.from({ length: count }, (_, i) => ({
+      l: Math.random() * 100,
+      dl: Math.random() * 0.5,
+      du: 1.8 + Math.random() * 1.6,
+      r: Math.random() * 360,
+      x: (Math.random() - 0.5) * 140,
+      c: ["#60a5fa", "#a78bfa", "#34d399", "#fbbf24", "#f472b6", "#e0f2fe"][i % 6],
+      w: 6 + Math.random() * 6,
+    }));
+  }, []);
   return (
     <div className="cf-confetti" aria-hidden="true">
       {pieces.map((p, i) => (
@@ -414,6 +601,7 @@ function Confetti() {
 
 export default function ContactForm() {
   const honey = useRef<HTMLInputElement>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
   const shakeTimer = useRef<number | undefined>(undefined);
 
   const [v, setV] = useState<Values>(EMPTY);
@@ -423,13 +611,13 @@ export default function ContactForm() {
   const [submitted, setSubmitted] = useState(false);
   const [shake, setShake] = useState(false);
   const [burst, setBurst] = useState<{ n: string; k: number } | null>(null);
-  const [word, setWord] = useState(0);
-  const [ph, setPh] = useState(IDEAS[0]);
 
   const left = useReveal<HTMLDivElement>();
   const right = useReveal<HTMLDivElement>();
+  const sec = useInView<HTMLElement>("600px");
+  const inView = sec.inView;
 
-  const errors = validate(v, needs);
+  const errors = useMemo(() => validate(v, needs), [v, needs]);
   const show = (k: Key) => (touched[k] || submitted ? errors[k] : undefined);
   const okField = (k: keyof Values) => v[k].trim() !== "" && !errors[k];
 
@@ -437,8 +625,6 @@ export default function ContactForm() {
   const pct = Math.round((doneCount / REQUIRED.length) * 100);
   const remaining = REQUIRED.length - doneCount;
   const fill = status === "done" ? 100 : pct / 2;
-  const shownPct = useEased(pct);
-  const ringPct = status === "done" ? 100 : pct;
 
   const bind = (k: keyof Values) => ({
     id: `cf-${k}`,
@@ -451,18 +637,15 @@ export default function ContactForm() {
     "aria-describedby": `cf-${k}-err`,
   });
 
-  /* rotating word in the heading */
-  useEffect(() => {
-    const id = window.setInterval(() => setWord((n) => (n + 1) % WORDS.length), 2400);
-    return () => window.clearInterval(id);
-  }, []);
-
-  /* typewriter placeholder while the message box is empty */
+  /* typewriter placeholder while the message box is empty.
+     It writes straight to the textarea (no React state), so typing the placeholder
+     never re-renders the form, and it stops completely while the section is off-screen. */
   const empty = v.message === "";
   useEffect(() => {
-    if (!empty) return;
+    const el = area.current;
+    if (!el || !empty || !inView) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setPh(IDEAS[0]);
+      el.placeholder = IDEAS[0];
       return;
     }
     let i = 0;
@@ -486,23 +669,31 @@ export default function ContactForm() {
           next = 350;
         }
       }
-      setPh(s.slice(0, Math.max(c, 0)) || " ");
+      el.placeholder = s.slice(0, Math.max(c, 0)) || " ";
       t = window.setTimeout(tick, next);
     };
     t = window.setTimeout(tick, 600);
     return () => window.clearTimeout(t);
-  }, [empty]);
+  }, [empty, inView, status]);
 
   useEffect(() => () => window.clearTimeout(shakeTimer.current), []);
 
-  const toggleNeed = useCallback((n: string) => {
-    setTouched((p) => ({ ...p, needs: true }));
-    setNeeds((p) => {
-      if (p.includes(n)) return p.filter((x) => x !== n);
-      setBurst({ n, k: Date.now() });
-      return [...p, n];
-    });
-  }, []);
+  /* on phones, bring the thank-you card into view after sending */
+  useEffect(() => {
+    if (status !== "done") return;
+    if (!window.matchMedia("(max-width: 980px)").matches) return;
+    right.ref.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
+
+  const toggleNeed = useCallback(
+    (n: string) => {
+      setTouched((p) => ({ ...p, needs: true }));
+      if (!needs.includes(n)) setBurst({ n, k: Date.now() });
+      setNeeds((p) => (p.includes(n) ? p.filter((x) => x !== n) : [...p, n]));
+    },
+    [needs]
+  );
 
   const buildWhatsApp = () => {
     const lines = [
@@ -535,7 +726,17 @@ export default function ContactForm() {
       shakeTimer.current = window.setTimeout(() => setShake(false), 650);
       const order: Key[] = ["name", "mobile", "email", "instagram", "website", "needs", "message"];
       const target = order.find((k) => errs[k]) || first;
-      document.getElementById(target === "needs" ? "cf-need-0" : `cf-${target}`)?.focus();
+      const el = document.getElementById(target === "needs" ? "cf-need-0" : `cf-${target}`);
+      if (el) {
+        if (window.matchMedia("(max-width: 980px)").matches) {
+          /* phones: centre the field first, then focus without a second jump,
+             so the on-screen keyboard doesn't fight the scroll */
+          el.scrollIntoView({ block: "center", behavior: "smooth" });
+          el.focus({ preventScroll: true });
+        } else {
+          el.focus();
+        }
+      }
       return;
     }
 
@@ -578,12 +779,12 @@ export default function ContactForm() {
   const firstName = v.name.trim().split(" ")[0] || "friend";
 
   return (
-    <section className="cf-sec" id="ct-form">
+    <section ref={sec.ref} className={`cf-sec ${inView ? "" : "cf-off"}`} id="ct-form">
       <style>{CSS}</style>
 
-      {/* ---------- animated background ---------- */}
+      {/* ---------- animated background (only mounted while near the screen) ---------- */}
       <div className="cf-bg" aria-hidden="true">
-        <SpaceBackdrop lite />
+        {inView ? <SpaceBackdrop lite /> : null}
       </div>
       <div className="cf-orb cf-orb1" aria-hidden="true" />
       <div className="cf-orb cf-orb2" aria-hidden="true" />
@@ -601,19 +802,7 @@ export default function ContactForm() {
             Free consultation · No obligation
           </span>
 
-          <h2 className="cf-h2" aria-label={`Tell us about your ${WORDS[word]}`}>
-            <span className="cf-l1" aria-hidden="true">
-              <Chars text="Tell us about" />
-            </span>
-            <span className="cf-l2" aria-hidden="true">
-              <Chars text="your" start={13} />{" "}
-              <span className="cf-wordbox">
-                <span key={word} className="cf-word">
-                  {WORDS[word]}
-                </span>
-              </span>
-            </span>
-          </h2>
+          <Heading active={inView} />
 
           <p className="cf-lead cf-up" style={{ "--d": 3 } as CSSProperties}>
             Share a few details and what you have in mind. The more you tell us, the better we can
@@ -630,100 +819,8 @@ export default function ContactForm() {
           </div>
 
           <div className="cf-mid cf-up" style={{ "--d": 5 } as CSSProperties}>
-            {/* steps light up as the form fills */}
-            <div className="cf-steps" role="list" style={{ "--p": `${fill}%` } as CSSProperties}>
-              <span className="cf-line" aria-hidden="true">
-                <i />
-              </span>
-              {STEPS.map((s, i) => {
-                const on = i === 0 ? pct > 0 || status === "done" : i === 1 ? pct === 100 || status === "done" : status === "done";
-                return (
-                  <div key={s.t} role="listitem" className={`cf-step ${on ? "cf-step-on" : ""}`}>
-                    <span className="cf-num">{i + 1}</span>
-                    <div>
-                      <b>{s.t}</b>
-                      <p>{s.d}</p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* live progress planet: the ring fills with the form, the planet reacts to sending / done */}
-            <div
-              className={`cf-orbit cf-o-${status} ${pct === 100 ? "cf-o-full" : ""}`}
-              aria-hidden="true"
-            >
-              <span className="cf-pr-glow" />
-              {STARS.map(([x, y], i) => (
-                <span
-                  key={i}
-                  className="cf-st"
-                  style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${i * 0.5}s` }}
-                />
-              ))}
-
-              <svg className="cf-pr-svg" viewBox="0 0 240 240">
-                <defs>
-                  <linearGradient id="cf-pg" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0" style={{ stopColor: "var(--a)" }} />
-                    <stop offset="1" style={{ stopColor: "var(--b)" }} />
-                  </linearGradient>
-                </defs>
-                <circle className="cf-pr-ticks" cx="120" cy="120" r="109" />
-                <circle className="cf-pr-track" cx="120" cy="120" r={RING_R} />
-                <circle
-                  className="cf-pr-arc"
-                  cx="120"
-                  cy="120"
-                  r={RING_R}
-                  stroke="url(#cf-pg)"
-                  strokeDasharray={`${(RING_C * ringPct) / 100} ${RING_C}`}
-                  style={{ opacity: ringPct > 0 ? 1 : 0 }}
-                />
-              </svg>
-              <span
-                className="cf-pr-head"
-                style={{ transform: `rotate(${ringPct * 3.6}deg)`, opacity: ringPct > 0 ? 1 : 0 }}
-              >
-                <i />
-              </span>
-
-              <span className="cf-sat cf-sat1">
-                <i />
-              </span>
-              <span className="cf-sat cf-sat2">
-                <i />
-              </span>
-
-              <span className="cf-rg cf-rg-back" />
-              <span className="cf-pl">
-                <span className="cf-pl-surf" />
-                <span className="cf-pl-hl" />
-                <span className="cf-pl-txt">
-                  <b>
-                    {status === "done" ? (
-                      "✓"
-                    ) : (
-                      <>
-                        {shownPct}
-                        <small>%</small>
-                      </>
-                    )}
-                  </b>
-                  <em>
-                    {status === "done"
-                      ? "sent"
-                      : status === "sending"
-                      ? "sending"
-                      : pct === 100
-                      ? "ready"
-                      : "complete"}
-                  </em>
-                </span>
-              </span>
-              <span className="cf-rg cf-rg-front" />
-            </div>
+            <Steps pct={pct} status={status} fill={fill} />
+            <Orbit pct={pct} status={status} />
           </div>
 
           <div className="cf-direct cf-up" style={{ "--d": 6 } as CSSProperties}>
@@ -807,7 +904,10 @@ export default function ContactForm() {
                         <input
                           {...bind("email")}
                           type="email"
+                          inputMode="email"
                           autoComplete="email"
+                          autoCapitalize="none"
+                          spellCheck={false}
                           placeholder="you@example.com"
                           className="cf-input"
                         />
@@ -821,6 +921,7 @@ export default function ContactForm() {
                           type="text"
                           autoComplete="off"
                           autoCapitalize="none"
+                          autoCorrect="off"
                           spellCheck={false}
                           placeholder="username"
                           className="cf-input"
@@ -836,6 +937,7 @@ export default function ContactForm() {
                           inputMode="url"
                           autoComplete="url"
                           autoCapitalize="none"
+                          autoCorrect="off"
                           spellCheck={false}
                           placeholder="yourwebsite.com"
                           className="cf-input"
@@ -900,9 +1002,10 @@ export default function ContactForm() {
                       <Ctl icon={I.pen} area>
                         <textarea
                           {...bind("message")}
+                          ref={area}
                           rows={5}
                           maxLength={MAX_MSG}
-                          placeholder={ph}
+                          placeholder={IDEAS[0]}
                           className="cf-input cf-area"
                         />
                         <span className="cf-count">
@@ -958,20 +1061,7 @@ export default function ContactForm() {
       </div>
 
       {/* ---------- scrolling marquee fills the bottom ---------- */}
-      <div className="cf-marquee" aria-hidden="true">
-        <div className="cf-mq-track">
-          {[0, 1].map((k) => (
-            <div key={k} className="cf-mq-set">
-              {MARQUEE.map((m) => (
-                <span key={`${k}-${m}`}>
-                  {m}
-                  <em>✦</em>
-                </span>
-              ))}
-            </div>
-          ))}
-        </div>
-      </div>
+      <Marquee />
     </section>
   );
 }
@@ -982,14 +1072,19 @@ export default function ContactForm() {
 
 const CSS = `
 .cf-sec{
-  position:relative;width:100%;background:#000;overflow:hidden;isolation:isolate;
+  position:relative;width:100%;background:#000;overflow:hidden;overflow:clip;isolation:isolate;
   color:#fff;font-family:inherit;
   padding:clamp(64px,8vw,112px) 0 0;
+  -webkit-text-size-adjust:100%;text-size-adjust:100%;
 }
-.cf-bg{position:absolute;inset:0;z-index:0;pointer-events:none}
+.cf-sec a,.cf-sec button,.cf-sec input,.cf-sec textarea{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.cf-bg{position:absolute;inset:0;z-index:0;pointer-events:none;contain:paint}
+
+/* pause every animation while the section is far off-screen (zero cost for the rest of the page) */
+.cf-off *,.cf-off *::before,.cf-off *::after{animation-play-state:paused!important}
 
 /* floating colour orbs */
-.cf-orb{position:absolute;z-index:0;pointer-events:none;border-radius:50%;filter:blur(8px)}
+.cf-orb{position:absolute;z-index:0;pointer-events:none;border-radius:50%;filter:blur(8px);will-change:transform}
 .cf-orb1{width:min(700px,90vw);aspect-ratio:1;right:-10%;top:4%;background:radial-gradient(circle,rgba(37,99,235,.26),transparent 65%);animation:cf-drift 14s ease-in-out infinite}
 .cf-orb2{width:min(560px,80vw);aspect-ratio:1;left:-12%;bottom:12%;background:radial-gradient(circle,rgba(124,58,237,.2),transparent 65%);animation:cf-drift 17s ease-in-out -5s infinite reverse}
 @keyframes cf-drift{0%,100%{transform:translate3d(0,0,0) scale(1)}33%{transform:translate3d(40px,-30px,0) scale(1.08)}66%{transform:translate3d(-30px,24px,0) scale(.95)}}
@@ -1047,6 +1142,7 @@ const CSS = `
 }
 .cf-in .cf-c{animation:cf-char .9s cubic-bezier(.2,.8,.2,1) forwards;animation-delay:calc(.2s + var(--i) * .035s)}
 @keyframes cf-char{to{opacity:1;transform:none;filter:blur(0)}}
+@keyframes cf-char-m{to{opacity:1;transform:none}}
 .cf-l1 .cf-c{color:#fafafa}
 .cf-l2{filter:drop-shadow(0 0 26px rgba(59,130,246,.35))}
 .cf-l2 .cf-c{
@@ -1210,8 +1306,9 @@ const CSS = `
   background:linear-gradient(90deg,#2563eb,#60a5fa,#a78bfa);transition:width .6s cubic-bezier(.2,.7,.2,1);
   box-shadow:0 0 14px rgba(96,165,250,.7);
 }
-.cf-bar i::after{content:"";position:absolute;top:0;bottom:0;width:40%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:cf-sweep 1.8s linear infinite}
-@keyframes cf-sweep{from{left:-50%}to{left:120%}}
+/* the sweep now moves with transform (GPU) instead of "left" (layout): identical look */
+.cf-bar i::after{content:"";position:absolute;top:0;bottom:0;left:0;width:40%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:cf-sweep 1.8s linear infinite;will-change:transform}
+@keyframes cf-sweep{from{transform:translateX(-125%)}to{transform:translateX(300%)}}
 
 .cf-grid{position:relative;z-index:1;display:grid;grid-template-columns:1fr 1fr;gap:14px 14px}
 .cf-field{position:relative;min-width:0;opacity:0;transform:translateY(14px)}
@@ -1332,7 +1429,7 @@ const CSS = `
 /* success */
 .cf-done{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:460px;padding:24px 6px}
 .cf-confetti{position:absolute;inset:-20px;overflow:hidden;pointer-events:none}
-.cf-confetti i{position:absolute;top:-12px;border-radius:2px;opacity:0;animation:cf-fall linear forwards}
+.cf-confetti i{position:absolute;top:-12px;border-radius:2px;opacity:0;animation:cf-fall linear forwards;will-change:transform,opacity}
 @keyframes cf-fall{
   0%{opacity:1;transform:translate3d(0,0,0) rotate(0)}
   100%{opacity:0;transform:translate3d(var(--x),560px,0) rotate(calc(var(--r) + 540deg))}
@@ -1359,7 +1456,7 @@ const CSS = `
   -webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);
   mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);
 }
-.cf-mq-track{display:flex;width:max-content;animation:cf-mq 34s linear infinite}
+.cf-mq-track{display:flex;width:max-content;animation:cf-mq 34s linear infinite;will-change:transform}
 .cf-marquee:hover .cf-mq-track{animation-play-state:paused}
 .cf-mq-set{display:flex;align-items:center}
 .cf-mq-set span{
@@ -1372,19 +1469,101 @@ const CSS = `
 @keyframes cf-mq{to{transform:translateX(-50%)}}
 @keyframes cf-twinkle{0%,100%{opacity:.4;transform:scale(.8) rotate(0)}50%{opacity:1;transform:scale(1.2) rotate(90deg)}}
 
-/* ---------- responsive ---------- */
+/* ================================================================== */
+/*  RESPONSIVE: everything below only affects tablets / phones.        */
+/*  The desktop view above is untouched.                               */
+/* ================================================================== */
+
+/* ---------- tablet and below ---------- */
 @media (max-width:980px){
   .cf-wrap{grid-template-columns:1fr;gap:44px}
   .cf-left{align-items:flex-start}
   .cf-mid{max-width:none}
+
+  /* --- speed: remove the expensive effects on touch-size screens --- */
+  .cf-orb{filter:none;will-change:auto}
+  .cf-orb1,.cf-orb2{animation:none}
+  .cf-shoots{display:none}
+  .cf-trust span{animation:none}
+
+  /* heading letters: opacity + transform only (no animated blur / drop-shadow filters) */
+  .cf-c{filter:none}
+  .cf-in .cf-c{animation-name:cf-char-m}
+  .cf-l2{filter:none}
+  .cf-word{animation:cf-wordin .6s cubic-bezier(.2,.8,.2,1) both}
+
+  /* glow border + button border: static instead of a huge rotating gradient layer */
+  .cf-tilt{will-change:auto}
+  .cf-tilt::before{animation:none;width:260%}
+  .cf-btn-primary::before{animation:none}
+  .cf-ready{animation:none;box-shadow:0 10px 44px rgba(124,58,237,.5)}
+
+  /* planet: skip the paint-heavy animations (cloud drift, rotating ticks) */
+  .cf-pl-surf{animation:none}
+  .cf-pr-ticks{animation:none}
+
+  .cf-card{box-shadow:0 18px 50px rgba(0,0,0,.5),0 0 40px rgba(37,99,235,.16)}
+
+  .cf-marquee{-webkit-mask-image:none;mask-image:none}
+  .cf-mq-set em{animation:none}
 }
+
+/* ---------- phones ---------- */
 @media (max-width:620px){
-  .cf-mid{grid-template-columns:1fr;gap:26px}
+  .cf-sec{padding-top:56px}
+  .cf-wrap{
+    gap:36px;
+    padding-left:max(18px,env(safe-area-inset-left));
+    padding-right:max(18px,env(safe-area-inset-right));
+  }
+  .cf-chip{font-size:12px;padding:7px 14px}
+  .cf-h2{font-size:clamp(2rem,9.4vw,2.7rem);margin:18px 0 14px}
+  .cf-lead{font-size:15px;line-height:1.65}
+  .cf-trust{gap:8px;margin-bottom:22px}
+  .cf-trust span{font-size:12px;padding:7px 12px}
+
+  .cf-mid{grid-template-columns:1fr;gap:26px;margin-bottom:22px}
   .cf-orbit{margin:0 auto;order:-1}
-  .cf-grid{grid-template-columns:1fr}
+
   .cf-card,.cf-tilt{border-radius:22px}
-  .cf-card-in{border-radius:21px}
-  .cf-direct a{width:100%;box-sizing:border-box}
+  .cf-card-in{border-radius:21px;padding:20px 16px}
+  .cf-grid{grid-template-columns:1fr;gap:12px}
+  .cf-field{scroll-margin-top:88px}
+
+  /* 16px inputs stop iOS from zooming the page on focus; 48px+ targets are easy to tap */
+  .cf-input{font-size:16px;min-height:50px;padding-top:12px;padding-bottom:12px}
+  .cf-area{min-height:132px;resize:none;padding-bottom:32px}
+  .cf-pill{min-height:44px;padding:10px 14px;font-size:13.5px}
+  .cf-chips{gap:8px}
+  .cf-btn-in{min-height:54px;box-sizing:border-box;padding:16px 24px}
+  .cf-btn-ghost{min-height:48px}
+  .cf-direct a{width:100%;box-sizing:border-box;justify-content:center;min-height:46px}
+  .cf-done{min-height:380px}
+
+  .cf-marquee{padding:16px 0;margin-top:48px}
+  .cf-mq-track{animation-duration:26s}
+}
+
+/* ---------- small phones ---------- */
+@media (max-width:380px){
+  .cf-h2{font-size:2rem}
+  .cf-card-in{padding:18px 14px}
+  .cf-head h3{font-size:19px}
+  .cf-pill{padding:9px 12px;font-size:13px}
+  .cf-step b{font-size:14.5px}
+  .cf-step p{font-size:13px}
+}
+
+/* ---------- touch devices: no sticky hover states ---------- */
+@media (hover:none){
+  .cf-pill:hover{transform:none}
+  .cf-pill:hover .cf-pill-e{transform:none}
+  .cf-pill-on:hover .cf-pill-e{transform:scale(1.2)}
+  .cf-direct a:hover{transform:none;box-shadow:none}
+  .cf-btn-primary:hover:not(:disabled){transform:none;box-shadow:0 10px 40px rgba(37,99,235,.4)}
+  .cf-btn-primary:hover .cf-btn-in svg{transform:none}
+  .cf-mq-set span:hover{color:transparent;-webkit-text-stroke-color:rgba(147,197,253,.38)}
+  .cf-marquee:hover .cf-mq-track{animation-play-state:running}
 }
 
 @media (prefers-reduced-motion:reduce){

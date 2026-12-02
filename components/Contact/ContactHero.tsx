@@ -12,7 +12,6 @@ import React, {
   type ReactNode,
 } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { SpaceBackdrop } from "@/components/sections/space-backdrop";
 
@@ -45,6 +44,9 @@ const RING_OPEN = -0.21; // how open the ring looks. 0 = more open, -0.35 = razo
 /*  QUALITY TIERS (adapts to the visitor's device so it never lags)    */
 /* ================================================================== */
 
+const SHADER_AST = 24; // only the biggest shards push ring particles (big perf win)
+const SHADER_AST_MOBILE = 10; // fewer vertex-shader loop iterations on phones
+
 type Quality = {
   tier: 0 | 1 | 2;
   particles: number;
@@ -56,9 +58,11 @@ type Quality = {
   oct: number;
   camZ: number;
   reduce: boolean;
+  mobile: boolean;
+  ast: number;
 };
 
-const TIERS: Omit<Quality, "tier" | "camZ" | "reduce">[] = [
+const TIERS: Omit<Quality, "tier" | "camZ" | "reduce" | "mobile" | "ast">[] = [
   { particles: 12000, asteroids: 28, trail: 36, dpr: [1, 1], shadows: false, seg: 32, oct: 3 },
   { particles: 26000, asteroids: 48, trail: 56, dpr: [1, 1.5], shadows: false, seg: 48, oct: 4 },
   { particles: 42000, asteroids: 75, trail: 72, dpr: [1, 1.75], shadows: true, seg: 64, oct: 5 },
@@ -70,6 +74,7 @@ function detectQuality(): Quality {
   const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
   const coarse = window.matchMedia("(pointer: coarse)").matches;
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const mobile = coarse || w < 900;
 
   let tier: 0 | 1 | 2 = 2;
   if (coarse || w < 900 || cores <= 4) tier = 1;
@@ -77,7 +82,30 @@ function detectQuality(): Quality {
 
   // desktop/tablet camera pulled back a bit so the planet is slightly smaller
   const camZ = w < 600 ? 12 : 11;
-  return { tier, camZ, reduce, ...TIERS[tier] };
+
+  let base = { ...TIERS[tier] };
+  if (mobile) {
+    // lighter scene for phones / tablets: fewer particles, cheaper shader, lower DPR
+    base = {
+      ...base,
+      particles: tier === 0 ? 8000 : 15000,
+      asteroids: tier === 0 ? 18 : 30,
+      trail: tier === 0 ? 28 : 40,
+      dpr: [1, 1.25],
+      shadows: false,
+      seg: 40,
+      oct: 3,
+    };
+  }
+
+  return {
+    tier,
+    camZ,
+    reduce,
+    mobile,
+    ast: mobile ? SHADER_AST_MOBILE : SHADER_AST,
+    ...base,
+  };
 }
 
 /* ================================================================== */
@@ -86,7 +114,6 @@ function detectQuality(): Quality {
 /* ================================================================== */
 
 const RADIUS = 2.0;
-const SHADER_AST = 24; // only the biggest shards push ring particles (big perf win)
 
 type RingState = "hidden" | "animating" | "visible";
 
@@ -340,6 +367,7 @@ const Shockwave = ({ trigger }: { trigger: number }) => {
   useFrame((state, delta) => {
     const m = ref.current;
     if (!m) return;
+    if (t.current >= 1.4) return; // idle: no per-frame work
     t.current += delta;
     const p = t.current / 1.4;
     if (p >= 1) {
@@ -408,10 +436,12 @@ const ParticleRing = ({
   ringState,
   asteroidsRef,
   count,
+  shaderAst,
 }: {
   ringState: RingState;
   asteroidsRef: React.MutableRefObject<Float32Array>;
   count: number;
+  shaderAst: number;
 }) => {
   const pointsRef = useRef<THREE.Points>(null);
   const { pos, col, rnd } = useMemo(() => makeRing(count), [count]);
@@ -419,13 +449,13 @@ const ParticleRing = ({
 
   const uniforms = useRef({
     uProgress: { value: 0.0 },
-    uAsteroids: { value: new Float32Array(SHADER_AST * 4) },
+    uAsteroids: { value: new Float32Array(shaderAst * 4) },
     time: { value: 0 },
   });
 
   const invMat = useMemo(() => new THREE.Matrix4(), []);
   const tmp = useMemo(() => new THREE.Vector3(), []);
-  const local = useMemo(() => new Float32Array(SHADER_AST * 4), []);
+  const local = useMemo(() => new Float32Array(shaderAst * 4), [shaderAst]);
 
   useFrame((state, delta) => {
     if (pointsRef.current) {
@@ -434,7 +464,7 @@ const ParticleRing = ({
       invMat.copy(pointsRef.current.matrix).invert();
 
       const src = asteroidsRef.current;
-      for (let i = 0; i < SHADER_AST; i++) {
+      for (let i = 0; i < shaderAst; i++) {
         tmp.set(src[i * 4], src[i * 4 + 1], src[i * 4 + 2]).applyMatrix4(invMat);
         local[i * 4] = tmp.x;
         local[i * 4 + 1] = tmp.y;
@@ -465,7 +495,7 @@ const ParticleRing = ({
 
       shader.vertexShader = `
         uniform float uProgress;
-        uniform vec4 uAsteroids[${SHADER_AST}];
+        uniform vec4 uAsteroids[${shaderAst}];
         uniform float time;
         attribute float aRandom;
         varying float vProgress;
@@ -488,7 +518,7 @@ const ParticleRing = ({
         transformed.y += sin(angle * 10.0 + time) * 0.05 * aRandom;
 
         if (uProgress > 0.5) {
-          for (int i = 0; i < ${SHADER_AST}; i++) {
+          for (int i = 0; i < ${shaderAst}; i++) {
             vec4 astData = uAsteroids[i];
             vec3 delta = transformed - astData.xyz;
             float dist = length(delta);
@@ -525,7 +555,7 @@ const ParticleRing = ({
         `
       );
     },
-    []
+    [shaderAst]
   );
 
   return (
@@ -569,7 +599,7 @@ function makeAsteroids(count: number) {
       scale: 0.02 + Math.pow(Math.random(), 4) * 0.18,
     });
   }
-  data.sort((a, b) => b.scale - a.scale); // biggest first (the shader uses the first 24)
+  data.sort((a, b) => b.scale - a.scale); // biggest first (the shader uses the first N)
   return data;
 }
 
@@ -578,10 +608,12 @@ const AsteroidBelt = ({
   ringState,
   asteroidsRef,
   count,
+  shaderAst,
 }: {
   ringState: RingState;
   asteroidsRef: React.MutableRefObject<Float32Array>;
   count: number;
+  shaderAst: number;
 }) => {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
@@ -612,7 +644,7 @@ const AsteroidBelt = ({
       const x = Math.cos(ast.angle) * r;
       const y = Math.sin(ast.angle) * r;
 
-      if (i < SHADER_AST) {
+      if (i < shaderAst) {
         const a = asteroidsRef.current;
         a[i * 4] = x;
         a[i * 4 + 1] = y;
@@ -654,11 +686,11 @@ const Rig = ({ children }: { children: ReactNode }) => <group>{children}</group>
 
 const PlanetScene = memo(function PlanetScene({
   q,
-  inView,
+  active,
   onReady,
 }: {
   q: Quality;
-  inView: boolean;
+  active: boolean;
   onReady: () => void;
 }) {
   const [ring, setRing] = useState<RingState>("hidden");
@@ -689,23 +721,23 @@ const PlanetScene = memo(function PlanetScene({
 
   return (
     <Canvas
-      frameloop={inView ? "always" : "never"}
+      frameloop={active ? "always" : "never"}
       dpr={q.dpr}
       camera={{ position: [0, 4, q.camZ], fov: 45 }}
-      gl={{ alpha: true, antialias: q.tier > 0, powerPreference: "high-performance" }}
+      gl={{
+        alpha: true,
+        antialias: q.tier > 0 && !q.mobile,
+        powerPreference: "high-performance",
+      }}
       onCreated={onReady}
-      style={{ touchAction: "pan-y" }}
+      /* vertical swipes on the planet always scroll the page (no scroll-jacking) */
+      style={{ touchAction: "manipulation" }}
     >
       <hemisphereLight args={["#9bbcff", "#05070f", 0.55]} />
       <directionalLight position={[8, 5, 5]} intensity={2.1} />
       <directionalLight position={[-6, -3, -5]} intensity={0.5} color="#3b82f6" />
 
-      {/* rotation is locked so the ring always stays in the same position on the planet */}
-      <OrbitControls
-        enableRotate={false}
-        enableZoom={false}
-        enablePan={false}
-      />
+      {/* rotation is locked, so no OrbitControls: it also blocked touch scrolling on phones */}
 
       <Rig>
         {/* roll = diagonal lean of the whole system */}
@@ -715,8 +747,18 @@ const PlanetScene = memo(function PlanetScene({
           {/* ring + shards: laid flat around the planet, then tilted toward the camera */}
           <group rotation={[RING_OPEN, 0, 0]}>
             <group rotation={[Math.PI / 2, 0, 0]}>
-              <ParticleRing ringState={ring} asteroidsRef={asteroidsRef} count={q.particles} />
-              <AsteroidBelt ringState={ring} asteroidsRef={asteroidsRef} count={q.asteroids} />
+              <ParticleRing
+                ringState={ring}
+                asteroidsRef={asteroidsRef}
+                count={q.particles}
+                shaderAst={q.ast}
+              />
+              <AsteroidBelt
+                ringState={ring}
+                asteroidsRef={asteroidsRef}
+                count={q.asteroids}
+                shaderAst={q.ast}
+              />
             </group>
           </group>
           {!q.reduce && <Comet count={q.trail} />}
@@ -754,6 +796,7 @@ function LiveStatus() {
   const [s, setS] = useState<{ time: string; online: boolean } | null>(null);
   useEffect(() => {
     const tick = () => {
+      if (document.hidden) return;
       const now = new Date();
       const time = new Intl.DateTimeFormat("en-IN", {
         hour: "numeric",
@@ -770,7 +813,10 @@ function LiveStatus() {
           timeZone: "Asia/Kolkata",
         }).format(now)
       );
-      setS({ time, online: hr >= CONTACT.openHour && hr < CONTACT.closeHour });
+      const online = hr >= CONTACT.openHour && hr < CONTACT.closeHour;
+      setS((prev) =>
+        prev && prev.time === time && prev.online === online ? prev : { time, online }
+      );
     };
     tick();
     const id = window.setInterval(tick, 30000);
@@ -792,13 +838,14 @@ function LiveStatus() {
 
 function Stat({ to, suffix, label }: { to: number; suffix: string; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [v, setV] = useState(0);
+  const numRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    const num = numRef.current;
+    if (!el || !num) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setV(to);
+      num.textContent = String(to);
       return;
     }
     let raf = 0;
@@ -809,9 +856,10 @@ function Stat({ to, suffix, label }: { to: number; suffix: string; label: string
         started = true;
         io.disconnect();
         const t0 = performance.now();
+        // writes straight to the DOM: zero React re-renders during the count-up
         const step = (t: number) => {
           const p = Math.min(1, (t - t0) / 1600);
-          setV(Math.round(to * (1 - Math.pow(1 - p, 3))));
+          num.textContent = String(Math.round(to * (1 - Math.pow(1 - p, 3))));
           if (p < 1) raf = requestAnimationFrame(step);
         };
         raf = requestAnimationFrame(step);
@@ -828,7 +876,7 @@ function Stat({ to, suffix, label }: { to: number; suffix: string; label: string
   return (
     <div className="ct-stat" ref={ref}>
       <b>
-        {v}
+        <span ref={numRef}>0</span>
         {suffix}
       </b>
       <span>{label}</span>
@@ -876,6 +924,7 @@ export default function ContactHero() {
   const [mount, setMount] = useState(false);
   const [ready, setReady] = useState(false);
   const [inView, setInView] = useState(true);
+  const [tabVisible, setTabVisible] = useState(true);
 
   // detect device quality, then mount the 3D scene only once the browser is idle
   // (text + CSS planet paint instantly, 3D fades in after)
@@ -906,6 +955,13 @@ export default function ContactHero() {
     return () => io.disconnect();
   }, []);
 
+  // pause rendering when the tab / app is in the background (saves battery on phones)
+  useEffect(() => {
+    const onVis = () => setTabVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVis, { passive: true } as AddEventListenerOptions);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
   const onReady = useCallback(() => setReady(true), []);
 
   const wa = `https://wa.me/${CONTACT.whatsapp}?text=${encodeURIComponent(
@@ -913,7 +969,11 @@ export default function ContactHero() {
   )}`;
 
   return (
-    <section ref={heroRef} className="ct-hero" id="ct-hero">
+    <section
+      ref={heroRef}
+      className={`ct-hero ${inView ? "" : "ct-paused"}`}
+      id="ct-hero"
+    >
       <style>{CSS}</style>
 
       <div className="ct-bg" aria-hidden="true">
@@ -939,7 +999,9 @@ export default function ContactHero() {
 
         <div className="ct-fallback" aria-hidden="true" />
 
-        <div className="ct-cv">{q && mount && <PlanetScene q={q} inView={inView} onReady={onReady} />}</div>
+        <div className="ct-cv">
+          {q && mount && <PlanetScene q={q} active={inView && tabVisible} onReady={onReady} />}
+        </div>
 
         {/* paper plane delivering your message */}
         <div className="ct-plane-wrap" aria-hidden="true">
@@ -1033,6 +1095,9 @@ const CSS = `
   color:#fff;font-family:inherit;
 }
 .ct-bg{position:absolute;inset:0;z-index:0;pointer-events:none}
+
+/* stop every CSS animation while the hero is off-screen (free performance) */
+.ct-paused *,.ct-paused *::before,.ct-paused *::after{animation-play-state:paused !important}
 
 /* shooting stars (pure CSS) */
 .ct-shoots{position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden}
@@ -1227,6 +1292,10 @@ const CSS = `
   -webkit-text-fill-color:transparent;color:transparent;
 }
 @keyframes ct-char{to{opacity:1;transform:none;filter:blur(0)}}
+@keyframes ct-char-m{
+  from{opacity:0;transform:translateY(.6em) scale(.9)}
+  to{opacity:1;transform:none}
+}
 
 .ct-sub{
   margin:0 0 30px;max-width:490px;
@@ -1279,6 +1348,7 @@ const CSS = `
 .ct-stat+.ct-stat{border-left:1px solid rgba(96,165,250,.18)}
 .ct-stat b{display:block;font-size:clamp(20px,2.4vw,28px);font-weight:800;letter-spacing:-.02em;color:#fff;font-variant-numeric:tabular-nums}
 .ct-stat span{display:block;margin-top:2px;font-size:11.5px;color:#8b93a7;font-weight:600}
+.ct-stat b span{display:inline;margin:0;font-size:inherit;color:inherit;font-weight:inherit}
 
 .ct-scroll{
   position:absolute;left:clamp(20px,5vw,64px);bottom:30px;
@@ -1294,31 +1364,84 @@ const CSS = `
 }
 @keyframes ct-wheel{0%{opacity:0;transform:translateY(0)}30%{opacity:1}100%{opacity:0;transform:translateY(12px)}}
 
-/* ---------- tablet + mobile: text on top, planet below ---------- */
+/* ================================================================== */
+/*  TABLET + MOBILE: text on top, planet below                         */
+/* ================================================================== */
 @media (max-width:900px){
-  .ct-hero{display:flex;flex-direction:column}
-  .ct-inner{min-height:0;padding:104px 22px 0;order:1}
+  .ct-hero{
+    display:flex;flex-direction:column;
+    touch-action:manipulation;                 /* native vertical scroll + pinch zoom, no double-tap delay */
+    -webkit-tap-highlight-color:transparent;
+    -webkit-text-size-adjust:100%;text-size-adjust:100%;
+    contain:layout paint;                      /* isolate repaint cost from the rest of the page */
+  }
+  .ct-inner{
+    min-height:0;order:1;
+    padding:calc(104px + env(safe-area-inset-top,0px)) max(22px,env(safe-area-inset-right,0px)) 0 max(22px,env(safe-area-inset-left,0px));
+  }
   .ct-copy{max-width:100%;margin-left:0}
   .ct-scroll{display:none}
   .ct-scene{
     position:relative;order:2;right:auto;
     width:100%;height:clamp(340px,72vw,520px);margin-top:18px;
+    contain:layout paint;touch-action:manipulation;
   }
+  .ct-cv canvas{touch-action:manipulation}
   .ct-fallback,.ct-ping{height:41%}
+
+  /* lighter effects on touch devices */
+  .ct-c{filter:none;animation-name:ct-char-m}          /* no per-letter blur */
+  .ct-l2{filter:none}                                   /* no big drop-shadow on text */
+  .ct-halo2{display:none}
+  .ct-ping:nth-of-type(3){display:none}
+  .ct-shoots span:nth-child(n+3){display:none}
+  .ct-fallback{box-shadow:0 0 44px rgba(59,130,246,.42),inset -18px -18px 40px rgba(0,0,0,.65)}
+  .ct-chip{max-width:100%;line-height:1.35}
+  .ct-dot{flex:none}
+  .ct-btn{min-height:48px}
 }
+
 @media (max-width:600px){
   .ct-fallback,.ct-ping{height:38%}
   .ct-drag{display:none}
-  .ct-plane{offset-path:path("M10,300 C90,160 170,260 240,150 S320,70 352,24")}
+  .ct-plane-wrap{display:none}                          /* main-thread animation, skipped on phones */
   .ct-bubble{right:auto;left:50%;bottom:3%;margin-left:calc(min(285px,82%) / -2);width:min(285px,82%)}
+  .ct-sub{margin-bottom:24px}
+  .ct-stats{margin-top:24px}
 }
+
 @media (max-width:480px){
+  .ct-inner{padding-top:calc(92px + env(safe-area-inset-top,0px))}
   .ct-cta{gap:10px}
   .ct-cta .ct-mag{display:block;flex:1 1 100%}
   .ct-btn{width:100%;justify-content:center}
   .ct-btn-in{justify-content:center}
   .ct-stat{padding:12px 10px}
   .ct-hello-rest{display:none}
+  .ct-hello{margin:20px 0 8px}
+  .ct-mail{word-break:break-word}
+}
+
+/* small phones (iPhone SE, Galaxy A-series, etc.) */
+@media (max-width:380px){
+  .ct-inner{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+  .ct-title{font-size:clamp(2.1rem,11vw,2.5rem);margin-bottom:18px}
+  .ct-chip{font-size:11.5px;padding:7px 12px;gap:8px}
+  .ct-sub{font-size:14.5px}
+  .ct-btn{font-size:14.5px}
+  .ct-btn-in{padding:15px 20px}
+  .ct-btn-ghost{padding:15px 20px}
+  .ct-stat b{font-size:18px}
+  .ct-stat span{font-size:10.5px}
+  .ct-bubble{padding:10px 12px}
+  .ct-bub-body p{font-size:12.5px}
+}
+
+/* phones in landscape: shorter stage so the text isn't pushed off-screen */
+@media (max-width:900px) and (orientation:landscape) and (max-height:520px){
+  .ct-inner{padding-top:calc(76px + env(safe-area-inset-top,0px))}
+  .ct-scene{height:clamp(260px,62vh,380px)}
+  .ct-title{font-size:clamp(2rem,6vw,2.8rem)}
 }
 
 @media (prefers-reduced-motion:reduce){
