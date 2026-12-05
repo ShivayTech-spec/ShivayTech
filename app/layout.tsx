@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { Suspense } from "react";
 
 import Navbar from "../components/layout/Navbar";
 import Footer from "../components/layout/Footer";
 import GuideBot from "@/components/layout/GuideBot";
+import HideOnAdmin from "../components/layout/HideOnAdmin";
 
 export const metadata: Metadata = {
   title: {
@@ -22,10 +24,18 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body>
-        <Navbar />
+        <Suspense fallback={null}>
+          <HideOnAdmin>
+            <Navbar />
+          </HideOnAdmin>
+        </Suspense>
         <main>{children}</main>
-        <GuideBot />
-        <Footer />
+        <Suspense fallback={null}>
+          <HideOnAdmin>
+            <GuideBot />
+            <Footer />
+          </HideOnAdmin>
+        </Suspense>
       </body>
     </html>
   );

@@ -13,6 +13,7 @@ import React, {
   type ReactNode,
 } from "react";
 import { SpaceBackdrop } from "@/components/sections/space-backdrop";
+import { supabase } from "@/lib/supabase";
 
 /* ================================================================== */
 /*  EDIT THESE                                                         */
@@ -740,29 +741,21 @@ export default function ContactForm() {
       return;
     }
 
-    if (!FORM_ENDPOINT) {
-      window.open(buildWhatsApp(), "_blank", "noopener,noreferrer");
-      setStatus("done");
-      return;
-    }
+  
 
-    setStatus("sending");
+        setStatus("sending");
     try {
-      const res = await fetch(FORM_ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          name: v.name.trim(),
-          mobile: v.mobile.trim(),
-          email: v.email.trim(),
-          instagram: cleanInstagram(v.instagram),
-          website: normalizeUrl(v.website),
-          location: v.location.trim(),
-          needs,
-          message: v.message.trim(),
-        }),
+      const { error } = await supabase.from("messages").insert({
+        name: v.name.trim(),
+        mobile: v.mobile.trim(),
+        email: v.email.trim(),
+        instagram: cleanInstagram(v.instagram) || null,
+        website: normalizeUrl(v.website) || null,
+        location: v.location.trim() || null,
+        needs,
+        message: v.message.trim(),
       });
-      setStatus(res.ok ? "done" : "error");
+      setStatus(error ? "error" : "done");
     } catch {
       setStatus("error");
     }
@@ -848,11 +841,7 @@ export default function ContactForm() {
                     {I.check}
                   </span>
                   <h3>Thank you, {firstName}!</h3>
-                  <p>
-                    {FORM_ENDPOINT
-                      ? `We got your details and will reply within ${CONTACT.replyTime}.`
-                      : "WhatsApp opened with your details pre-filled. Just press send and we'll get back to you."}
-                  </p>
+                                    <p>{`We got your details and will reply within ${CONTACT.replyTime}.`}</p>
                   <button type="button" className="cf-btn cf-btn-ghost" onClick={reset}>
                     Send another message
                   </button>
